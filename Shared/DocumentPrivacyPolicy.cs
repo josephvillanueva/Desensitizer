@@ -396,6 +396,13 @@ public static class DocumentPrivacyPolicy
             result.Add(Copy(candidate, occurrence.Value));
         }
 
+        // Supplement detection, but do not reclassify a saved exact approval at
+        // export time. The retained original already passed every check above;
+        // a new duplicate category must not make its saved token disappear.
+        var contextual=DocumentIdentityContext.Find(text,raw);
+        var retained=refine?null:result.Select(c=>Project.Normalize(c.Value)).ToHashSet(StringComparer.Ordinal);
+        result.AddRange(contextual.Where(c=>refine||!retained!.Contains(Project.Normalize(c.Value))));
+
         // A standalone legal company name is identifying even if a small model
         // overlooks a table title. Do not consume the following role or rule.
         foreach(Match match in Regex.Matches(text,@"(?m)^[ \t]*(?<name>\p{Lu}[\p{L}\p{N}&'.,-]*(?:[ \t]+(?:\p{Lu}[\p{L}\p{N}&'.,-]*|de|del|and|&)){0,7}[ \t]+(?:Inc\.?|Corporation|Corp\.?|Ltd\.?|LLC|Limited))(?=[ \t]*(?::|\r?$))"))

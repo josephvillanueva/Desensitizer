@@ -29,7 +29,7 @@ public sealed record RehydratePreview(
             if (KnownOccurrences == 0) lines.Add("No recognized project tokens were found. Open the project that created this returned file before restoring it.");
             if (UnknownOccurrences > 0) lines.Add("Unknown tokens may belong to another project or may have been added by the AI. Inspect the restored copy before using it.");
             if (AliasTokenCount > 0) lines.Add("Some tokens represent more than one spelling of the same identity. Restoration uses the project's saved canonical spelling, not necessarily the exact spelling of every original occurrence.");
-            if (ConflictingTokenCount > 0) lines.Add("Some tokens refer to incompatible saved mappings. Resolve those mapping conflicts before restoring a copy.");
+            if (ConflictingTokenCount > 0) lines.Add("Some tokens refer to incompatible saved mappings, possibly a name combined with different usernames. Nothing can be restored safely from those shared tokens. Keep the original project and returned file for reference. Create a fresh project and rescan the original document to make a new protected copy.");
             if (InvalidMappingCount > 0) lines.Add("Some saved mappings have no usable token or restoration value. Correct those mappings before restoring a copy.");
             return string.Join("\n\n", lines);
         }

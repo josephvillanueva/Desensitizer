@@ -9,15 +9,18 @@ using System.Windows.Threading;
 
 namespace Desensitizer;
 
-public enum IssueKind { NoDocument, ScanRequired, NoReplacements, DeepRequired, ScanIncomplete, DeepIncomplete, ExportIncomplete, ResidualFindings, SourceChanged, MissingFile, ModelUnavailable, ContextMismatch, InvalidPlaceholder, SaveFailed, ExportFailed, RehydrateFailed, ProjectOpenFailed, ProjectCreateFailed, UnsupportedFile, ReadyToExport, ProjectAlreadyOpen, ProjectAccessFailed, HiddenContent }
+public enum IssueKind { NoDocument, ScanRequired, NoReplacements, DeepRequired, ScanIncomplete, DeepIncomplete, ExportIncomplete, ResidualFindings, SourceChanged, MissingFile, ModelUnavailable, ContextMismatch, InvalidPlaceholder, SaveFailed, ExportFailed, RehydrateFailed, ProjectOpenFailed, ProjectCreateFailed, UnsupportedFile, ReadyToExport, ProjectAlreadyOpen, ProjectAccessFailed, HiddenContent, OutputConflict }
 public enum IssueAction { SelectDocument, Scan, DeepCheck, Export, Review, ReviewFindings, Settings, AddFiles, AppFolder, SaveProject, Rehydrate, OpenProject, CreateProject, Support }
 public sealed record UserIssue(IssueKind Kind, string Title, string Explanation, string NextStep, string Button, IssueAction Action);
 
 // Fixed, privacy-safe explanations. Never display an arbitrary exception or model response here.
 public static class UiIssues
 {
+    public const string ProtectedOutputMessage = "The output location is protected. Choose a separate output file.";
+    public static UserIssue OutputConflict(IssueAction action) => For(IssueKind.OutputConflict) with { Action = action };
     public static UserIssue For(IssueKind kind) => kind switch
     {
+        IssueKind.OutputConflict => New(kind,"Choose a separate output file","The selected output would overwrite a project source, the returned input, or the encrypted project. Nothing was released to that location.","Choose a new file name in a writable folder. Keep every source document, returned input and encrypted project unchanged.","Choose another output location",IssueAction.Export),
         IssueKind.HiddenContent => New(kind,"Hidden identifying content blocked export","An identifying value selected for replacement remains in hidden or encoded document content. No protected copy was released.","Do not repeat the same export or disable checks. Ask support to help remove the hidden content from a separate source copy, then add and scan that copy. Copy support info to begin; it contains no document text.","Copy support info",IssueAction.Support),
         IssueKind.ProjectAlreadyOpen => New(kind,"Project already open elsewhere","Another window is using this encrypted project. Opening a second writable copy could overwrite its decisions.","Close this project in the other Desensitizer or AI Desensitizer window first, then retry. Do not delete its lock file or create a second copy to bypass this protection.","Try opening again",IssueAction.OpenProject),
         IssueKind.ProjectAccessFailed => New(kind,"Project storage is unavailable","The app could not obtain writable access to the project location. This is not proof that another window has the project open.","Check that the drive is connected and the project folder is writable, with free space available. Ask your administrator about folder access if needed, then retry opening the original project.","Try opening again",IssueAction.OpenProject),
@@ -46,6 +49,8 @@ public static class UiIssues
     public static UserIssue Failure(IssueKind fallback, Exception? exception=null, string? warning=null)
     {
         var text=(warning??exception?.Message??"").ToLowerInvariant();
+        if(exception is InvalidOperationException && string.Equals(exception.Message,ProtectedOutputMessage,StringComparison.Ordinal))
+            return OutputConflict(fallback==IssueKind.RehydrateFailed?IssueAction.Rehydrate:IssueAction.Export);
         if(fallback==IssueKind.ExportFailed && exception is InvalidDataException &&
             (text.StartsWith("export blocked: an identifying value remains",StringComparison.Ordinal)||
              text.StartsWith("export blocked: a formula can reconstruct an identifying value.",StringComparison.Ordinal)))return For(IssueKind.HiddenContent);
@@ -85,35 +90,66 @@ public sealed class IssueDialog : Window
 
 public partial class MainWindow
 {
-    private bool issueQueued,saveIssueShown;
-    private readonly Dictionary<string,int> issueAttempts=new();
+    private bool saveIssueShown,issueDispatchScheduled,showingIssue;
+    private DispatcherTimer? issueWaitTimer;
+    private readonly UiRecoveryState recoveryState=new();
+
+    private void ResetIssueRecovery()
+    {
+        recoveryState.Reset(_project);
+        issueWaitTimer?.Stop();issueWaitTimer=null;
+    }
+
     private void QueueIssue(UserIssue issue, FileRecord? file=null)
     {
-        if(issueQueued)return;
-        issueQueued=true;
-        var project=_project;
+        recoveryState.Bind(_project);
+        recoveryState.Enqueue(issue,file);
+        ScheduleIssue();
+    }
+
+    private void ScheduleIssue()
+    {
+        if(issueDispatchScheduled||showingIssue||issueWaitTimer!=null)return;
+        issueDispatchScheduled=true;
         // Run after the calling operation's finally block removes the progress overlay and busy state.
-        void ShowIssue()
+        Dispatcher.BeginInvoke(new Action(ShowNextIssue),DispatcherPriority.ContextIdle);
+    }
+
+    private void ShowNextIssue()
+    {
+        issueDispatchScheduled=false;
+        recoveryState.Bind(_project);
+        if(!IsVisible){ResetIssueRecovery();return;}
+        if(showingIssue)return;
+        if(Busy||tutorialOpen)
         {
-            if(!IsVisible||!ReferenceEquals(project,_project)||(file!=null&&_project?.Files.Contains(file)!=true)){issueQueued=false;return;}
-            if(Busy||tutorialOpen)
+            issueWaitTimer=new DispatcherTimer { Interval=TimeSpan.FromMilliseconds(500) };
+            issueWaitTimer.Tick+=(_,_)=>
             {
-                var wait=new DispatcherTimer { Interval=TimeSpan.FromMilliseconds(500) };
-                wait.Tick+=(_,_)=>{if(!IsVisible||(!Busy&&!tutorialOpen)){wait.Stop();ShowIssue();}};
-                wait.Start();return;
-            }
-            issueQueued=false;
-            var key=issue.Kind+":"+(file?.Id??"project");
-            var repeated=issue.Kind is IssueKind.ScanIncomplete or IssueKind.DeepIncomplete or IssueKind.ExportIncomplete or IssueKind.ContextMismatch or IssueKind.ExportFailed
-                && issueAttempts.TryGetValue(key,out var count)&&count>0;
-            issueAttempts[key]=issueAttempts.GetValueOrDefault(key)+1;
+                if(IsVisible&&(Busy||tutorialOpen))return;
+                issueWaitTimer?.Stop();issueWaitTimer=null;ScheduleIssue();
+            };
+            issueWaitTimer.Start();return;
+        }
+        var request=recoveryState.TakeNext();
+        if(request==null)return;
+        var issue=request.Issue;var file=request.File;var project=_project;
+        if(file!=null&&_project?.Files.Contains(file)!=true){recoveryState.Complete(request);ScheduleIssue();return;}
+        showingIssue=true;
+        try
+        {
+            var repeated=recoveryState.RecordFailure(issue.Kind,file?.Id);
             var dialog=new IssueDialog(issue,repeated) { Owner=this };
             if(dialog.ShowDialog()!=true||!dialog.ActionRequested)return;
-            if(file!=null&&_project?.Files.Contains(file)==true)FilesList.SelectedItem=file;
+            if(!ReferenceEquals(project,_project)||!recoveryState.IsCurrent(request))return;
+            if(file!=null){if(_project?.Files.Contains(file)!=true)return;FilesList.SelectedItem=file;}
+            // A synchronous retry may itself fail. Retire this request before running it,
+            // while keeping the modal drain paused until the action returns.
+            recoveryState.Complete(request);
             try { RunIssueAction(repeated?IssueAction.Support:issue.Action); }
             catch(Exception) { new SupportInfoDialog(SupportCollector.CollectText(_project,Title,ReviewerCount)) { Owner=this }.ShowDialog(); }
         }
-        Dispatcher.BeginInvoke(new Action(ShowIssue),DispatcherPriority.ContextIdle);
+        finally { showingIssue=false;recoveryState.Complete(request);ScheduleIssue(); }
     }
     private void RunIssueAction(IssueAction action)
     {

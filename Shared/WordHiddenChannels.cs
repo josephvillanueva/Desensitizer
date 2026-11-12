@@ -122,7 +122,16 @@ public static class WordHiddenChannels
                         break;
                     case "tblCaption": foreach (var l in Line("table caption", element.Attribute(W + "val")?.Value)) yield return l; break;
                     case "tblDescription": foreach (var l in Line("table description", element.Attribute(W + "val")?.Value)) yield return l; break;
-                    case "name" when element.Parent?.Name == W + "abstractNum": foreach (var l in Line("list name", element.Attribute(W + "val")?.Value)) yield return l; break;
+                    case "name" when element.Parent?.Name == W + "abstractNum":
+                        var listName = element.Attribute(W + "val")?.Value;
+                        // Word's imported numbering definitions can contain many opaque
+                        // WW8Num ids. They carry no readable document meaning and Strip
+                        // removes these names unconditionally. Do not send them to AI
+                        // as if they were people or account ids. This exemption applies
+                        // only to this metadata path, never to visible text or docVars.
+                        if (!IsGeneratedListName(listName))
+                            foreach (var l in Line("list name", listName)) yield return l;
+                        break;
                     case "permStart": foreach (var l in Line("editing permission user", element.Attribute(W + "ed")?.Value)) yield return l; break;
                     case "hyperlink": foreach (var l in Line("hyperlink tooltip", element.Attribute(W + "tooltip")?.Value)) yield return l; break;
                 }
@@ -168,4 +177,8 @@ public static class WordHiddenChannels
         if (string.IsNullOrWhiteSpace(value)) yield break;
         yield return label + ": " + Regex.Replace(value.Trim(), @"\s+", " ");
     }
+
+    private static bool IsGeneratedListName(string? value) => value != null &&
+        value.Length > 6 && value.StartsWith("WW8Num", StringComparison.Ordinal) &&
+        value.Skip(6).All(c => c is >= '0' and <= '9');
 }

@@ -52,7 +52,7 @@ namespace Desensitizer
    _mappingRefreshTimer.Tick+=(_,_)=>{if(_mappingRefreshPending){_mappingRefreshPending=false;RefreshMappings();}};_mappingRefreshTimer.Start();
    Action crashFlush=FlushForCrash;
    UiCrashFlush.Register(crashFlush);
-   Closed+=(_,_)=>{_progressTimer.Stop();_saveTimer.Stop();_mappingRefreshTimer.Stop();UiCrashFlush.Unregister(crashFlush);_projectLock?.Dispose();_projectLock=null;};
+   Closed+=(_,_)=>{_progressTimer.Stop();_saveTimer.Stop();_mappingRefreshTimer.Stop();ResetIssueRecovery();UiCrashFlush.Unregister(crashFlush);_projectLock?.Dispose();_projectLock=null;};
    try{DocumentProcessor.SweepStaleTempFiles(Path.GetTempPath());}catch(Exception){}
    try
    {
@@ -131,6 +131,7 @@ namespace Desensitizer
   {
    var closing=_activeEntry;
    _project=null;_path=null;_activeEntry=null;_upgradeGate.Reset();_declinedChanges=false;
+   ResetIssueRecovery();
    _saveScheduler.MarkSaved();saveIssueShown=false;
    UiProjectSession.Close(closing);
    _projectLock?.Dispose();_projectLock=null;
@@ -313,7 +314,7 @@ namespace Desensitizer
     file.LastScanAt=DateTimeOffset.UtcNow;
     file.LastDeepReviewAt=null;file.DeepReviewComplete=false;file.DeepReviewWarning="";
     // Only complete results replace the earlier findings of this file (UI-3). Mappings found again keep their decisions.
-    if(analysis.Complete)_project!.CommitRescan(file.Id);else _project!.AbandonRescan();
+    if(analysis.Complete){_project!.CommitRescan(file.Id);recoveryState.Succeeded(UiRecoveryOperation.Scan,file.Id);}else _project!.AbandonRescan();
     scanCommitted=true;
     UiFileFingerprint.Apply(file,input.Fingerprint);
     file.Status=analysis.Complete?"Local scan complete: review mappings":"Scan incomplete: check settings";
@@ -335,6 +336,7 @@ namespace Desensitizer
      foreach(var candidate in deep.Candidates)_project.EnsureMapping(candidate,file.Id);
      RegisterFragmentFindings(file,text);
      file.LastDeepReviewAt=DateTimeOffset.UtcNow;file.DeepReviewComplete=deep.Complete;file.DeepReviewWarning=deep.Warning;
+     if(deep.Complete)recoveryState.Succeeded(UiRecoveryOperation.DeepCheck,file.Id);
      FinishDeepCheckpoint(deep);
     }
     _project!.RefreshOccurrenceEvidence(file.Id,text);
@@ -405,7 +407,7 @@ namespace Desensitizer
     FilesList.Items.Refresh();_mappingFilter=_settings.OpenOnReview?"Review":"All";RefreshMappings();SaveCurrentProjectSilently();
     StatusText.Text=(result.Complete?"Deep check finished: "+result.SectionsChecked+" local section"+(result.SectionsChecked==1?"":"s")+" checked.":"Deep check incomplete. "+result.Warning)+UiMessages.SuppressedNotice(DocumentPrivacyPolicy.SuppressedOrganizations.Count);
     if(!result.Complete)QueueIssue(UiIssues.Failure(IssueKind.DeepIncomplete,warning:result.Warning),file);
-    else issueAttempts.Clear();
+    else recoveryState.Succeeded(UiRecoveryOperation.DeepCheck,file.Id);
    }
    catch(OperationCanceledException){EndCheckpointRun(false,null);file.Status="Deep check stopped: confirmed findings retained";FilesList.Items.Refresh();RefreshMappings();SaveCurrentProjectSilently();StatusText.Text="Deep check stopped. Findings found so far were retained"+(HasCheckpoint(file)?" and the finished sections are saved, so the check can be resumed.":".");}
    catch(Exception ex){EndCheckpointRun(false,null);file.Status="Deep check failed";FilesList.Items.Refresh();SaveCurrentProjectSilently();QueueIssue(UiIssues.Failure(IssueKind.DeepIncomplete,ex),file);}
@@ -644,8 +646,9 @@ namespace Desensitizer
    // The copy always keeps the source file's type (UI-2): the transform and the final scan pick their reader from the extension.
    var exportPaths=UiOutputPath.Plan(chosenPath,sourcePath,Path.GetTempPath());
    var outPath=exportPaths.OutputPath;
+   var protectedPaths=_project!.Files.Select(file=>file.SourcePath).Append(sourcePath).Append(_path??"").ToArray();
+   if(UiOutputPath.IsProtectedDestination(outPath,protectedPaths)){QueueIssue(UiIssues.OutputConflict(IssueAction.Export),selectedFile);return;}
    if(exportPaths.Corrected&&File.Exists(outPath)&&MessageBox.Show(this,"The file name was changed to "+exportPaths.ShownName+" so it keeps the type of the source document. That file already exists. Replace it?","Replace existing file",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
-   if(SamePath(outPath,sourcePath)){MessageBox.Show("Choose a different file name. Desensitizer never overwrites your source document.","Choose another location");return;}
    // Item U8: with the final AI review off the user is asked once per export, and the safer answer is the default.
    var runFinalAi=_settings.AutomaticDeepReview;
    if(UiFinalReview.NeedsChoice(_settings.AutomaticDeepReview))
@@ -741,10 +744,10 @@ namespace Desensitizer
     var endPrint=await Task.Run(()=>{try{return (ValueTuple<string,long>?)UiFileFingerprint.Compute(sourcePath);}catch(Exception){return null;}});
     if(startPrint==null||endPrint==null||startPrint.Value!=endPrint.Value)throw new InvalidOperationException(UiFileFingerprint.MismatchMessage);
     SetAnalysisStage(_analysisStages.Length-1,"Saving the validated copy to your chosen location.");
-    await Task.Run(()=>AtomicOutput.Copy(tempPath,outPath));
+    await Task.Run(()=>{if(UiOutputPath.IsProtectedDestination(outPath,protectedPaths))throw new InvalidOperationException(UiIssues.ProtectedOutputMessage);AtomicOutput.Copy(tempPath,outPath);});
     await Task.Delay(280);
     selectedFile.Status="Exported: local checks passed"; FilesList.Items.Refresh(); StatusText.Text="Export completed after local checks: "+Path.GetFileName(outPath);
-    completedPath=outPath;exportComplete=true;
+    completedPath=outPath;exportComplete=true;recoveryState.Succeeded(UiRecoveryOperation.Export,selectedFile.Id);
     exportNotice=UiExportScope.ZeroAppliedWarning(UiExportScope.Approved(_project!.Mappings),sourceInput.ScanText);
     if(unknownPrint)exportNotice=(exportNotice.Length>0?exportNotice+" ":"")+UiFileFingerprint.UnknownNotice;
     if(exportPaths.Corrected)exportNotice=(exportNotice.Length>0?exportNotice+" ":"")+"The file name was changed to "+exportPaths.ShownName+" so it keeps the type of the source document.";
@@ -828,15 +831,20 @@ namespace Desensitizer
     });
     var review=new RehydratePreviewDialog(preflight.Preview){Owner=this};
     review.ShowDialog();if(!review.RestoreRequested)return;
-    var outPath=ChooseOutput("Rehydrated",input.FileName); if(outPath==null)return;
-    if(SamePath(outPath,input.FileName)){MessageBox.Show("Choose a different file name. Desensitizer never overwrites the returned document.","Choose another location");return;}
-    staged=UiOutputPath.Plan(outPath,input.FileName,Path.GetTempPath()).TempPath;
+    var chosenPath=ChooseOutput("Rehydrated",input.FileName); if(chosenPath==null)return;
+    var restorePaths=UiOutputPath.Plan(chosenPath,input.FileName,Path.GetTempPath());
+    var outPath=restorePaths.OutputPath;
+    var protectedPaths=_project!.Files.Select(file=>file.SourcePath).Append(input.FileName).Append(_path??"").ToArray();
+    if(UiOutputPath.IsProtectedDestination(outPath,protectedPaths)){QueueIssue(UiIssues.OutputConflict(IssueAction.Rehydrate));return;}
+    if(restorePaths.Corrected&&File.Exists(outPath)&&MessageBox.Show(this,"The file name was changed to "+restorePaths.ShownName+" so it keeps the type of the returned document. That file already exists. Replace it?","Replace existing file",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+    staged=restorePaths.TempPath;
     StatusText.Text="Restoring project tokens in a private copy.";
     var unknown=await Task.Run(()=>
     {
      if(preflight.Fingerprint!=UiFileFingerprint.Compute(input.FileName))throw new InvalidOperationException("The returned file changed after preview. Preview it again before restoring.");
      var count=DocumentProcessor.Rehydrate(input.FileName,staged,mappings);
      if(preflight.Fingerprint!=UiFileFingerprint.Compute(input.FileName))throw new InvalidOperationException("The returned file changed during restoration. No restored copy was released.");
+     if(UiOutputPath.IsProtectedDestination(outPath,protectedPaths))throw new InvalidOperationException(UiIssues.ProtectedOutputMessage);
      AtomicOutput.Copy(staged,outPath);return count;
     });
     StatusText.Text=UiMessages.RehydrateSummary(unknown,Path.GetFileName(outPath));

@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Desensitizer;
@@ -20,6 +21,8 @@ static class TutorialTests
             check("tutorial: eight distinct spotlight targets", TutorialGuide.Steps.Count == 8 && TutorialGuide.Steps.Select(s => s.Target).Distinct().Count() == 8);
             check("tutorial: export instructions explain retries and incomplete checks", TutorialGuide.Steps[3].Description.Contains("Zero Review") && TutorialGuide.Steps[5].Description.Contains("cannot bypass"));
             check("tutorial: copy protects business rules and tables", TutorialGuide.Steps[1].Description.Contains("business rules and table context"));
+            check("tutorial: output guidance protects other project sources too", TutorialGuide.Steps[1].Description.Contains("exported and restored copies") && TutorialGuide.Steps[1].Description.Contains("another source document"));
+            check("tutorial: older composite token conflicts explain safe recovery", TutorialGuide.Steps[6].Description.Contains("restoration is blocked") && TutorialGuide.Steps[6].Description.Contains("fresh project") && TutorialGuide.Steps[6].Description.Contains("Keep the old project unchanged"));
             check("tutorial: no em dashes in new copy", TutorialGuide.Steps.All(s => !(s.Title + s.Description).Contains('\u2014')));
             var results = new List<(string, bool)>();
             Exception? failure = null;
@@ -30,10 +33,14 @@ static class TutorialTests
                 {
                     var root = new Grid();
                     var button = new Button { Name = "SettingsButton", Content = "Settings", HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(12), Width = 90, Height = 40 };
+                    var scanButton = new Button { Content = "Scan", HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(12), Width = 90, Height = 40 };
                     root.Children.Add(button);
+                    root.Children.Add(scanButton);
                     host = new Window { Title = "Fictional tutorial test", Content = root, Width = 650, Height = 550, ShowInTaskbar = false };
                     NameScope.SetNameScope(host, new NameScope());
-                    host.RegisterName("SettingsButton", button); host.Show(); host.UpdateLayout();
+                    host.RegisterName("SettingsButton", button);
+                    host.RegisterName("ScanButton", scanButton);
+                    host.Show(); host.UpdateLayout();
                     tour = new TutorialWindow(host, 150); tour.Show(); tour.UpdateLayout();
                     results.Add(("tutorial: opens at first step", tour.StepIndex == 0));
                     results.Add(("tutorial: unavailable controls have no invented spotlight", tour.SpotlightBounds.IsEmpty));
@@ -56,6 +63,33 @@ static class TutorialTests
                     tour.Close();
                     results.Add(("tutorial: closing without Finish leaves completion false", !tour.Finished));
                     tour = null;
+                    foreach (var scale in new[] { 100, 150 })
+                    {
+                        tour = new TutorialWindow(host, scale);
+                        tour.Show();
+                        tour.UpdateLayout();
+                        var tourRoot = (Grid)tour.Content;
+                        var tutorialCard = ((Canvas)tourRoot.Children[1]).Children.OfType<Border>().Last();
+                        var cardContent = (Grid)tutorialCard.Child;
+                        var navigation = cardContent.Children.OfType<UniformGrid>().Single();
+                        var buttons = navigation.Children.OfType<Button>().ToArray();
+                        Rect Bounds(FrameworkElement element) =>
+                            element.TransformToAncestor(tourRoot).TransformBounds(new Rect(element.RenderSize));
+                        var original = buttons.Select(Bounds).ToArray();
+                        var stable = true;
+                        var visible = true;
+                        for (var step = 0; step < TutorialGuide.Steps.Count; step++)
+                        {
+                            stable &= buttons.Select(Bounds).SequenceEqual(original);
+                            visible &= buttons.All(action => new Rect(tourRoot.RenderSize).Contains(Bounds(action)));
+                            if (step < TutorialGuide.Steps.Count - 1) tour.Move(1);
+                            tour.UpdateLayout();
+                        }
+                        results.Add(($"tutorial: equal size and fixed button positions at {scale} percent", stable && original.All(bounds => bounds.Width == original[0].Width && bounds.Height == original[0].Height)));
+                        results.Add(($"tutorial: footer remains visible through Finish at {scale} percent", visible && Equals(buttons[^1].Content, "Finish tutorial")));
+                        tour.Close();
+                        tour = null;
+                    }
                     results.Add(("tutorial: closing detaches owned window", !host.OwnedWindows.OfType<TutorialWindow>().Any()));
                     host.Close(); host = null;
                 }

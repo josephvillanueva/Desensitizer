@@ -35,6 +35,45 @@ static class ExportPlanTests
         var folder = Path.Combine(work, "export-plan");
         Directory.CreateDirectory(folder);
 
+        // Exporting A must not replace original B, nor can restoration replace
+        // a project source. Validate the corrected destination, not typed text.
+        var originalA = Path.Combine(folder, "original-a.txt");
+        var originalB = Path.Combine(folder, "original-b.txt");
+        var projectPath = Path.Combine(folder, "fictional-project.dsproj");
+        File.WriteAllText(originalA, "Approve within 30 days.");
+        File.WriteAllText(originalB, "Release payment after approval.");
+        var protectedPaths = new[] { originalA, originalB, projectPath };
+        Check("output protection: selected source is protected", UiOutputPath.IsProtectedDestination(originalA, protectedPaths));
+        Check("output protection: another project source is protected", UiOutputPath.IsProtectedDestination(originalB, protectedPaths));
+        Check("output protection: encrypted project path is protected", UiOutputPath.IsProtectedDestination(projectPath, protectedPaths));
+        Check("output protection: path case and dot segments cannot bypass protection",
+            UiOutputPath.IsProtectedDestination(Path.Combine(folder, ".", "ORIGINAL-B.TXT"), protectedPaths));
+        Check("output protection: ordinary Windows trailing-dot spelling cannot bypass protection",
+            UiOutputPath.IsProtectedDestination(originalB + ". ", protectedPaths));
+        Check("output protection: extended-length spelling cannot bypass protection",
+            UiOutputPath.IsProtectedDestination(@"\\?\" + originalB, protectedPaths));
+        Check("output protection: slash spelling cannot bypass protection",
+            UiOutputPath.IsProtectedDestination(originalB.Replace('\\','/'), protectedPaths));
+        Check("output protection: a separate copy remains allowed",
+            !UiOutputPath.IsProtectedDestination(Path.Combine(folder, "original-b-copy.txt"), protectedPaths));
+        Check("output protection: no filename-only match across different directories",
+            !UiOutputPath.IsProtectedDestination(Path.Combine(folder, "different", "original-b.txt"), protectedPaths));
+        var protectedPlan = UiOutputPath.Plan(Path.Combine(folder,"original-b.docx"),originalA,folder);
+        Check("output protection: extension correction is checked against all originals",
+            protectedPlan.Corrected && UiOutputPath.IsProtectedDestination(protectedPlan.OutputPath, protectedPaths));
+        var beforeB = File.ReadAllBytes(originalB);
+        var released = false;
+        if (!UiOutputPath.IsProtectedDestination(protectedPlan.OutputPath, protectedPaths))
+        { AtomicOutput.Copy(originalA, protectedPlan.OutputPath); released = true; }
+        Check("output protection: rejected destination leaves original bytes intact",
+            !released && beforeB.SequenceEqual(File.ReadAllBytes(originalB)));
+        var returned = Path.Combine(folder,"returned.txt");
+        Check("output protection: returned input remains protected during restoration",
+            UiOutputPath.IsProtectedDestination(returned, protectedPaths.Append(returned)));
+        var restoredPlan = UiOutputPath.Plan(Path.Combine(folder,"restored.docx"),returned,folder);
+        Check("restored output: a typed wrong extension is corrected for both destination and staging",
+            restoredPlan.OutputPath.EndsWith("restored.txt") && restoredPlan.TempPath.EndsWith(".txt") && restoredPlan.Corrected);
+
         // ---- UI-1: mapping scope --------------------------------------------------------------------------------
         var manualFromA = Map("Zorvex Holdings", "[ORGANIZATION_001]", true, true, "fileA");
         var autoFromA = Map("Quillon Bank", "[ORGANIZATION_002]", true, false, "fileA");
@@ -61,6 +100,19 @@ static class ExportPlanTests
         // ---- UI-2: output type -----------------------------------------------------------------------------------
         var source = Path.Combine(folder, "Report.xlsx");
         WriteWorkbook(source, "Zorvex Holdings pays Quillon Bank");
+        var returnedBook = Path.Combine(folder, "returned-book.xlsx");
+        WriteWorkbook(returnedBook, "[ORGANIZATION_001] releases payment within 30 days.");
+        var returnedBytes = File.ReadAllBytes(returnedBook);
+        var restoredBook = UiOutputPath.Plan(Path.Combine(folder,"restored-book.txt"),returnedBook,folder);
+        var restorationMap = Map("Zorvex Holdings", "[ORGANIZATION_001]", true, true, "fileA");
+        var unknownRestored = DocumentProcessor.Rehydrate(returnedBook, restoredBook.TempPath, new[] { restorationMap });
+        AtomicOutput.Copy(restoredBook.TempPath, restoredBook.OutputPath);
+        File.Delete(restoredBook.TempPath);
+        var restoredText = DocumentProcessor.ReadText(restoredBook.OutputPath);
+        Check("restored output: wrong typed extension still creates a readable workbook",
+            restoredBook.OutputPath.EndsWith(".xlsx") && unknownRestored == 0 && restoredText.Contains("Zorvex Holdings"));
+        Check("restored output: business rule survives the format-correct round trip", restoredText.Contains("releases payment within 30 days."));
+        Check("restored output: returned workbook remains unchanged", returnedBytes.SequenceEqual(File.ReadAllBytes(returnedBook)));
         string Forced(string chosen) => UiOutputPath.ForceExtension(Path.Combine(folder, chosen), source, out _);
         Check("output: a typed .txt is replaced by the source extension", Path.GetFileName(Forced("copy.txt")) == "copy.xlsx");
         Check("output: a name with extra dots gets the extension appended", Path.GetFileName(Forced("Q3.2026 report")) == "Q3.2026 report.xlsx");

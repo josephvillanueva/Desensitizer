@@ -175,7 +175,17 @@
                             </Grid>
                         </Border>
                     </Grid>
-                    <Border Grid.Row="2" BorderBrush="#E9EDF3" BorderThickness="0,1,0,0" Padding="14"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBlock x:Name="ExportHelpText" Text="Select a document to export." Foreground="{StaticResource MutedBrush}" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,12,0"/><Button x:Name="RehydrateButton" Grid.Column="1" Content="Rehydrate a returned file" Click="Rehydrate_Click" Margin="0,0,8,0" IsEnabled="False"/><StackPanel Grid.Column="2"><Button x:Name="DesensitizeButton" Content="Export desensitized copy" Click="Desensitize_Click" Style="{StaticResource PrimaryButton}" ToolTipService.ShowOnDisabled="True" IsEnabled="False"/><Button x:Name="ExportGuidanceButton" Content="Help me export" Click="ExportHelp_Click" Margin="0,5,0,0" Padding="8,3" AutomationProperties.Name="Help me export"/></StackPanel></Grid></Border>
+                    <Border x:Name="ExportFooter" Grid.Row="2" BorderBrush="#E9EDF3" BorderThickness="0,1,0,0" Padding="14,14,14,6">
+                        <Grid>
+                            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                            <TextBlock x:Name="ExportHelpText" Text="Select a document to export." Foreground="{StaticResource MutedBrush}" FontSize="12" TextWrapping="Wrap"/>
+                            <WrapPanel x:Name="ExportActions" Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
+                                <Button x:Name="ExportGuidanceButton" Content="Help me export" Click="ExportHelp_Click" Margin="8,0,0,8" MinHeight="36" VerticalAlignment="Top" AutomationProperties.Name="Help me export"/>
+                                <Button x:Name="RehydrateButton" Content="Rehydrate a returned file" Click="Rehydrate_Click" Margin="8,0,0,8" MinHeight="36" VerticalAlignment="Top" IsEnabled="False"/>
+                                <Button x:Name="DesensitizeButton" Content="Export desensitized copy" Click="Desensitize_Click" Style="{StaticResource PrimaryButton}" Margin="8,0,0,8" MinHeight="36" VerticalAlignment="Top" ToolTipService.ShowOnDisabled="True" IsEnabled="False"/>
+                            </WrapPanel>
+                        </Grid>
+                    </Border>
                 </Grid>
             </Border>
         </Grid>

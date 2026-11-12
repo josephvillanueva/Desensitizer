@@ -42,6 +42,7 @@ try
     Ui2Tests.Run(Check, work);
     TutorialTests.Run(Check, work);
     IssueTests.Run(Check);
+    RecoveryStateTests.Run(Check);
     SmokeTests.Run(Check, work);
 }
 catch (Exception ex)

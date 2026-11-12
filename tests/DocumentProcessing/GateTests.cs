@@ -164,6 +164,57 @@ public static class GateTests
             Check("G1 audit: the residue scanner finds mapped values in alias, docVar and instrText", hits == 3, hits.ToString());
         }
 
+        // Imported numbering ids must not flood semantic review. Every name is
+        // still removed at export, and the exemption is local to abstractNum/name.
+        {
+            var source = P("g1/generated-numbering.docx");
+            var output = P("g1/generated-numbering-out.docx");
+            var generated = Enumerable.Range(1, 67).Select(i => "WW8Num" + i + new string('2', i)).ToArray();
+            var custom = new[] { "Zephyrion list", "WW8Num12 Elena Vale", "WW8Num１２", "ww8num12", "WW8Num", "WW8Num12x", " WW8Num0" };
+            var allNames = generated.Concat(custom).ToArray();
+            var definitions = string.Concat(allNames.Select((name, i) =>
+                "<w:abstractNum w:abstractNumId=\"" + i + "\"><w:name w:val=\"" + name +
+                "\"/><w:lvl w:ilvl=\"0\"><w:start w:val=\"1\"/><w:numFmt w:val=\"decimal\"/><w:lvlText w:val=\"FR-%1\"/></w:lvl></w:abstractNum>"));
+            var body = Para("Employee ID: WW8Num123. Acme Holdings must approve within 30 days.") +
+                "<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w=\"3000\"/><w:gridCol w:w=\"3000\"/></w:tblGrid><w:tr>" +
+                "<w:tc>" + Para("Retention") + "</w:tc><w:tc>" + Para("Keep records for 5 years.") + "</w:tc></w:tr></w:tbl>";
+            Build(source, body, new[]
+            {
+                Xml("word/numbering.xml", "<w:numbering " + Ns + ">" + definitions + "</w:numbering>", Wml + "numbering+xml", "numbering", "numbering.xml"),
+                Xml("word/settings.xml", "<w:settings " + Ns + "><w:docVars><w:docVar w:name=\"WW8Num123\" w:val=\"WW8Num456\"/></w:docVars></w:settings>", Wml + "settings+xml", "settings", "settings.xml")
+            });
+            var sourceBytes = File.ReadAllBytes(source);
+            var hidden = DocumentProcessor.ReadHiddenChannels(source);
+            Check("G1 generated list names: all 67 opaque names stay out of semantic scan", !hidden.Any(line => generated.Any(name => line == "list name: " + name)));
+            Check("G1 generated list names: custom, mixed suffix, non-ASCII digits and near matches remain reviewable",
+                custom.All(name => hidden.Contains("list name: " + name.Trim())));
+            Check("G1 generated list names: the same pattern in document variables is still reviewed",
+                hidden.Contains("document variable name: WW8Num123") && hidden.Contains("document variable value: WW8Num456"));
+            var visible = DocumentProcessor.ReadText(source);
+            Check("G1 generated list names: a visible identifier with the same spelling stays in scan text",
+                visible.Contains("Employee ID: WW8Num123") && UiHiddenText.Append(visible, hidden).Contains("Employee ID: WW8Num123"));
+            var mappings = acme.Concat(new[] { Map("WW8Num123", "[IDENTIFIER_001]", "IDENTIFIER") }).ToArray();
+            DocumentProcessor.Desensitize(source, output, mappings);
+            var outText = DocumentProcessor.ReadText(output);
+            var numbering = XDocument.Parse(ReadPart(output, "word/numbering.xml"));
+            XNamespace word = W;
+            Check("G1 generated list names: every abstract numbering name is still stripped without individual mappings",
+                !numbering.Descendants(word + "name").Any() && !ReadPart(output, "word/settings.xml").Contains("docVar"));
+            Check("G1 generated list names: list definitions, levels and requirement numbering survive",
+                numbering.Descendants(word + "abstractNum").Count() == allNames.Length &&
+                numbering.Descendants(word + "lvl").Count() == allNames.Length &&
+                numbering.Descendants(word + "lvlText").All(n => (string?)n.Attribute(word + "val") == "FR-%1"));
+            Check("G1 generated list names: visible identifiers still tokenize normally",
+                outText.Contains("Employee ID: [IDENTIFIER_001]") && !outText.Contains("WW8Num123"));
+            Check("G1 generated list names: business quantities and table content stay readable",
+                outText.Contains("approve within 30 days.") && outText.Contains("Keep records for 5 years."));
+            var sourceDoc = XDocument.Parse(ReadPart(source, "word/document.xml"));
+            var outDoc = XDocument.Parse(ReadPart(output, "word/document.xml"));
+            Check("G1 generated list names: table row and cell geometry remains unchanged",
+                new[] { "tbl", "tr", "tc" }.All(name => sourceDoc.Descendants(word + name).Count() == outDoc.Descendants(word + name).Count()));
+            Check("G1 generated list names: scanning and export leave original source bytes unchanged", sourceBytes.SequenceEqual(File.ReadAllBytes(source)));
+        }
+
         // ------------------------------------------------------------ G2 nothing unredacted on disk
         {
             var folder = Fresh("g2");

@@ -126,7 +126,17 @@ namespace Desensitizer
    var total=dropped.GroupBy(m=>Project.Normalize(m.OriginalValue)+"|"+m.Category).Count();
    return "Export blocked: "+total+" approved replacement"+(total==1?"":"s")+" ("+string.Join(", ",groups)+") would not be applied because the privacy policy treats the value as a common word or label, yet it appears in this document. Nothing was released. Remove it from the approved list, add it as a manual replacement if it must be replaced, or export with unapplied replacements allowed.";
   }
-  public static int Rehydrate(string source,string output,IEnumerable<Mapping> mappings,DocumentPackageContext? context=null) { Transform(source,output,mappings,false,out var unknown,null,context,true); return unknown; }
+  public static int Rehydrate(string source,string output,IEnumerable<Mapping> mappings,DocumentPackageContext? context=null)
+  {
+   var selected=mappings.ToList();
+   // Old combined name/username aliases can carry incompatible restoration
+   // values under one token. Refuse before creating a temporary/output file.
+   // Use the same present-token preview as the UI, including longer custom
+   // tokens, so an unrelated absent conflict does not block another file.
+   if(PersonIdentity.HasLegacyCompositeTokenConflict(selected)&&UiRehydratePreview.Analyze(ReadText(source,context),selected).ConflictingTokenCount>0)
+    throw new InvalidDataException("Restoration stopped: a shared token has incompatible name or username values. Keep the original project and returned file for reference. Create a fresh project and rescan the original document for a new protected copy. Nothing was restored.");
+   Transform(source,output,selected,false,out var unknown,null,context,true);return unknown;
+  }
 
   // Removes leftover temporary files from earlier runs: the ".dstmp" files this
   // class writes next to an output, and "Desensitizer-<32 hex>.docx/.txt" files

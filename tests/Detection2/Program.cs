@@ -15,6 +15,7 @@ void Check(string name, bool passed, string? detail = null)
 
 CompanyTests.Run(Check);
 PersonProtectionTests.Run(Check);
+CompositePersonTests.Run(Check);
 FragmentGuardTests.Run(Check);
 CompanyProtectionTests.Run(Check);
 IntroductionProvenanceTests.Run(Check);

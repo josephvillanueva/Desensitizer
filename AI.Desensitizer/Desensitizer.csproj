@@ -5,7 +5,7 @@
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
-    <Version>0.2.18</Version>
+    <Version>0.2.22</Version>
     <AssemblyName>AI.Desensitizer</AssemblyName>
     <Product>AI Desensitizer</Product>
     <ApplicationIcon>Assets\Desensitizer.ico</ApplicationIcon>

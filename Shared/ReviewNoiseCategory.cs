@@ -33,7 +33,7 @@ public static class ReviewNoiseCategory
 
     private static readonly HashSet<string> DeterministicSources = new(StringComparer.OrdinalIgnoreCase)
     {
-        "Explicit username", "Explicit birth date", "Explicit network address", "Date range", "Complete URL",
+        "Explicit username", "Explicit document code", "Explicit birth date", "Explicit network address", "Date range", "Complete URL",
         "Explicit legal company name", "Related acronym", "Contract party", "Contextual role",
     };
 

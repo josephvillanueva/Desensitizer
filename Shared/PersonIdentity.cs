@@ -33,27 +33,31 @@ public static class PersonIdentity
     // The written order, plus the given-names-then-surname order when the value is
     // written "Surname, Given M." with exactly one comma. A suffix such as Jr or III
     // stays a word, so it must match too. Two or more commas are not reordered.
-    private static List<List<string>> Forms(string value)
+    private static List<List<string>> Forms(string value, bool legacyComposite = false)
     {
-        var forms = new List<List<string>> { Normalize(RawWords(value)) };
+        var forms = new List<List<string>> { Normalize(RawWords(value, legacyComposite), legacyComposite) };
         if (value.Count(c => c == ',') == 1)
         {
             var comma = value.IndexOf(',');
-            var before = StripHonorifics(RawWords(value[..comma]));
-            var after = StripHonorifics(RawWords(value[(comma + 1)..]));
+            var before = StripHonorifics(RawWords(value[..comma], legacyComposite));
+            var after = StripHonorifics(RawWords(value[(comma + 1)..], legacyComposite));
             if (before.Count > 0 && after.Count > 0)
-                forms.Add(Normalize(after.Concat(before).ToList()));
+                forms.Add(Normalize(after.Concat(before).ToList(), legacyComposite));
         }
         return forms;
     }
 
-    private static List<string> RawWords(string value)
+    private static List<string> RawWords(string value, bool legacyComposite)
     {
         // Fold diacritics first so "Peña" and "Pena" are the same word.
         var folded = new string(value.Normalize(System.Text.NormalizationForm.FormD)
             .Where(c => System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.NonSpacingMark).ToArray())
             .Normalize(System.Text.NormalizationForm.FormC);
-        return Regex.Matches(folded.ToUpperInvariant(), @"[\p{L}]+(?:['-][\p{L}]+)?")
+        // Keep digits and username separators in current restoration values.
+        // The historical comparison discarded them; reproduce that exact parser
+        // only when detecting a legacy collision, never for new alias matching.
+        var pattern = legacyComposite ? @"[\p{L}]+(?:['-][\p{L}]+)?" : @"[\p{L}\p{N}]+(?:['._-][\p{L}\p{N}]+)*";
+        return Regex.Matches(folded.ToUpperInvariant(), pattern)
             .Cast<Match>().Select(m => m.Value).ToList();
     }
 
@@ -63,11 +67,14 @@ public static class PersonIdentity
         return words;
     }
 
-    private static List<string> Normalize(List<string> words)
+    private static List<string> Normalize(List<string> words, bool legacyComposite)
     {
         StripHonorifics(words);
-        // A detector sometimes includes the adjacent username in a table cell.
-        if (words.Count >= 3)
+        // Older releases discarded an adjacent username before comparing people.
+        // That turns distinct restoration values into one token. Keep every
+        // component for current matching; use the old rule only to recognize
+        // affected legacy tokens so their meaning is never silently reassigned.
+        if (legacyComposite && words.Count >= 3)
         {
             var surname = words[^2];
             var initials = string.Concat(words.Take(words.Count - 2).Select(w => w[0])) + surname;
@@ -77,13 +84,37 @@ public static class PersonIdentity
         return words;
     }
 
+    // Historical combined name/username values may already share a token with
+    // a name-only row or another username. The lost per-occurrence meaning
+    // cannot be recovered by reassigning tokens on load. Preserve those tokens
+    // and require a fresh project for future exports; restoration must stop.
+    public static bool HasLegacyCompositeTokenConflict(IEnumerable<Mapping> mappings)
+        => mappings.Where(m => m.Category == "PERSON")
+            .GroupBy(m => m.Token, StringComparer.Ordinal).Any(group => HasLegacyCompositeConflict(group.ToList()));
+
+    private static bool HasLegacyCompositeConflict(List<Mapping> group)
+    {
+        for (var i = 0; i < group.Count; i++)
+            for (var j = i + 1; j < group.Count; j++)
+            {
+                var left = group[i].OriginalValue;
+                var right = group[j].OriginalValue;
+                if (AreAliases(left, right)) continue;
+                if (Forms(left, true).Any(a => Forms(right, true).Any(b => SameWords(a, b)))) return true;
+            }
+        return false;
+    }
+
     public static void Consolidate(List<Mapping> mappings)
     {
         // Analyst choices and unresolved findings are not automatic identity evidence.
         // Reserve their tokens before processing any automatic group, even when an
         // older project accidentally gave the same token to another person.
+        var legacyCompositeTokens = mappings.Where(m => m.Category == "PERSON")
+            .GroupBy(m => m.Token, StringComparer.Ordinal)
+            .Where(group => HasLegacyCompositeConflict(group.ToList())).Select(group => group.Key).ToHashSet(StringComparer.Ordinal);
         var protectedPeople = mappings.Where(m => m.Category == "PERSON" &&
-            (m.IsManual || m.Ignored || m.RequiresContextReview || FragmentGuard.IsFragment(m) || !IsAutomaticToken(m.Token))).ToHashSet();
+            (m.IsManual || m.Ignored || m.RequiresContextReview || FragmentGuard.IsFragment(m) || !IsAutomaticToken(m.Token) || legacyCompositeTokens.Contains(m.Token))).ToHashSet();
         var groups = new List<List<Mapping>>();
         foreach (var person in mappings.Where(m => m.Category == "PERSON" && !protectedPeople.Contains(m)).OrderBy(m => m.CreatedAt))
         {

@@ -58,7 +58,7 @@ public sealed class ExportReviewCache : IDisposable
         var preferences=JsonSerializer.Serialize(ReviewAllowList.Current.Labels);
         var preferenceHash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(preferences)));
         return Stamp(runtime) + "|" + Stamp(model) + "|" + prompt + "|" + preferenceHash + "|" +
-            DocumentPrivacyPolicy.ProjectTermsFingerprint() + "|ctx4096-temp0-max1600-policy-v3";
+            DocumentPrivacyPolicy.ProjectTermsFingerprint() + "|ctx4096-temp0-max1600-policy-v4";
     }
 
     public static string KeyFor(string configuration, string section) =>

@@ -167,6 +167,17 @@ namespace Desensitizer
   private static List<Candidate> ReviewSectionOnce(HttpClient client,ReviewerDefinition reviewer,string section,CancellationToken token,string? promptOverride=null)
   {
    var readableSection=Regex.Replace(section,@"\[[A-Z_]+_\d{3,}\]"," ");
+   var candidates=ReviewSectionInput(client,reviewer,readableSection,token,promptOverride);
+   if(candidates.All(candidate=>section.Contains(candidate.Value,StringComparison.OrdinalIgnoreCase)))return candidates;
+   // Masking must not join source spans across an already protected token.
+   // Repeat independently with the literal source as boundaries. Only this
+   // formerly invalid result takes the fallback, so valid cached reviews stay valid.
+   const string boundaries=" Existing bracketed replacement tokens are already protected. Do not extract a token or any span containing one. Copy only contiguous identifying substrings outside those tokens.";
+   return ReviewSectionInput(client,reviewer,section,token,(promptOverride??reviewer.Prompt)+boundaries,true);
+  }
+
+  private static List<Candidate> ReviewSectionInput(HttpClient client,ReviewerDefinition reviewer,string readableSection,CancellationToken token,string? promptOverride=null,bool literalSource=false)
+  {
    var messages=reviewer.Name=="NuExtract"
     ?new[]{new{role="user",content=LocalReviewJson.NuExtractInput(readableSection,Categories)}}
     :new[]{new{role="system",content=promptOverride??reviewer.Prompt},new{role="user",content=readableSection}};
@@ -189,6 +200,12 @@ namespace Desensitizer
     var occurrence=Regex.Match(readableSection,DocumentPrivacyPolicy.Pattern(entity.Value,true),RegexOptions.IgnoreCase);
     var value=occurrence.Success?occurrence.Value:LocalReviewJson.RecoverKnownSourceAcronym(readableSection,entity.Value,category);
     if(value==null)throw LocalReviewJson.Ungrounded(entity.Value,readableSection);
+    if(literalSource)
+    {
+     if(Regex.IsMatch(value,@"^\[?[A-Z_]+_\d{3,}\]?$"))continue;
+     if(Regex.IsMatch(value,@"\[[A-Z_]+_\d{3,}\]"))
+      throw new InvalidDataException("The local AI returned a span crossing a protected replacement token. The scan is incomplete.");
+    }
     if(DocumentPrivacyPolicy.IsPublicWorkflowLabel(readableSection,value))continue;
     if(DocumentPrivacyPolicy.IsPublicQuantity(readableSection,value))continue;
     if(value.Length>512)throw new InvalidDataException("The local AI returned an oversized entity span. The scan is incomplete.");

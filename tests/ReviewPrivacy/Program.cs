@@ -44,6 +44,8 @@ internal static class Program
         TestTruncatedResponse("Qwen");
 #endif
         EnvelopeReliabilityTests.Run(Check);
+        TokenBoundaryTests.Run(Check);
+        DocumentIdentityTests.Run(Check);
         Console.WriteLine($"Checks: {passed} passed, {failed} failed. Fake HTTP responses only, no live models.");
         return failed==0?0:1;
     }

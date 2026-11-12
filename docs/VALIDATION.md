@@ -1,10 +1,11 @@
 # Public snapshot validation
 
-This source-only snapshot was reviewed and tested on Windows on 29 October 2026.
+This source-only snapshot was reviewed and tested on Windows on 13 November 2026.
 
 - Both application builds passed.
-- The included deterministic CI gate passed 4,243 reported checks across 21 suites, plus Python unit tests.
-- After fictionalizing an additional analyzer test name, the 28 Python tests passed again. A subsequent source comment edit and documentation corrections do not alter app behavior.
+- The included deterministic CI gate passed 4,644 reported checks across 21 suites, plus Python unit tests.
+- Both Windows UI suites verified that the tutorial buttons remain equal in size and stay in place across all eight steps at 100% and 150% text size.
+- The snapshot also includes export recovery and output-path improvements, more precise detection for labeled document identifiers, and safer restoration when older mappings reuse a token for different original values.
 - Private-reference regression suites and historical benchmark reports are excluded. Their checks are not counted in this public gate.
 - Known private reference identifiers, long reference-document passages, personal machine paths and common credential patterns were checked before publication. This review is not a guarantee that arbitrary future contributions are safe to publish.
 

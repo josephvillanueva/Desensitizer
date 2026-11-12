@@ -77,6 +77,7 @@ static class SmokeTests
                     Record("window: element " + name + " exists", window.FindName(name) != null);
                 Record("window: the status line is visible and has the muted contrast colour", ((TextBlock)window.FindName("StatusText")).Visibility == Visibility.Visible);
                 ProjectLockTests.RunWindow(window,Record,work);
+                RecoveryStateTests.RunWindow(window,Record,work);
 
                 // A project with a file, mappings and an interrupted check, put in place the way an unlock does.
                 var project = Project.New("Smoke project", "Violet-Harbor-Lantern-42");
@@ -102,6 +103,7 @@ static class SmokeTests
                 Record("project view: an interrupted check shows the retry button", resume.Visibility == Visibility.Visible && Equals(resume.Content, "Retry failed sections"), resume.Visibility + "/" + resume.Content);
                 Record("project view: the notice panel is visible and mentions the failed section", ((StackPanel)window.FindName("NoticePanel")).Visibility == Visibility.Visible && ((TextBlock)window.FindName("ResumeNoticeText")).Text.Contains("Gemma"));
                 Record("project view: Review lists is enabled with a project open", ((Button)window.FindName("ReviewListsButton")).IsEnabled);
+                ActionLayoutTests.RunWindow(window,Record);
 
                 // UI-7: while an export is starting (before any overlay) navigation and new work are disabled.
                 var backButton = (Button)window.FindName("BackButton");

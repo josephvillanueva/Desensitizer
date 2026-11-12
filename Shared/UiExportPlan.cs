@@ -45,6 +45,25 @@ namespace Desensitizer
 
  public static class UiOutputPath
  {
+  // Check every original in the project, after correcting the output extension.
+  // Checking just the selected input allows overwriting a different original.
+  public static bool IsProtectedDestination(string outputPath,IEnumerable<string> protectedPaths)
+  {
+   var output=ComparablePath(outputPath);
+   return protectedPaths.Where(p=>!string.IsNullOrWhiteSpace(p))
+    .Any(p=>string.Equals(output,ComparablePath(p),StringComparison.OrdinalIgnoreCase));
+  }
+
+  private static string ComparablePath(string path)
+  {
+   var full=Path.GetFullPath(path).Replace(Path.AltDirectorySeparatorChar,Path.DirectorySeparatorChar);
+   // Extended-length spellings can name the same ordinary Windows file.
+   if(full.StartsWith(@"\\?\UNC\",StringComparison.OrdinalIgnoreCase))full=@"\\"+full.Substring(8);
+   else if(full.StartsWith(@"\\?\",StringComparison.OrdinalIgnoreCase))full=full.Substring(4);
+   // Normal Windows file names ignore trailing dots and spaces per component.
+   return string.Join(Path.DirectorySeparatorChar,full.Split(Path.DirectorySeparatorChar).Select(p=>p.TrimEnd(' ','.')));
+  }
+
   // The protected copy always has the same file type as the source: the transform and the final scan both pick
   // their reader from the extension, so a different typed extension must never decide how the copy is read.
   public static string ForceExtension(string chosenPath,string sourcePath,out bool corrected)

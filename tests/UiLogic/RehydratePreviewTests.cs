@@ -43,6 +43,12 @@ static class RehydratePreviewTests
         preview = UiRehydratePreview.Analyze("[PERSON_777]", new[] { person, Map("Marcus Rowan", person.Token) });
         check("rehydrate preview: absent conflicting token is not reported as present", preview.ConflictingTokenCount == 0);
 
+        preview = UiRehydratePreview.Analyze(person.Token, new[] { person, Map("Elena Vale ElenaVale", person.Token) });
+        check("rehydrate preview: a combined username is incompatible with a name-only restoration value", !preview.CanRestore && preview.ConflictingTokenCount == 1 && preview.AliasTokenCount == 0);
+        check("rehydrate preview: composite recovery gives a fresh-project action without values", preview.Warning.Contains("fresh project") && !preview.Warning.Contains("Elena") && !preview.Warning.Contains(person.Token));
+        preview = UiRehydratePreview.Analyze(person.Token, new[] { Map("Elena Vale ElenaVale", person.Token), Map("Elena Vale EVale", person.Token) });
+        check("rehydrate preview: different adjacent usernames cannot be canonicalized into one", !preview.CanRestore && preview.ConflictingTokenCount == 1);
+
         var company = Map("Brightmoor Logistics Corporation", "[ORGANIZATION_001]", "ORGANIZATION");
         var companyVariant = Map("Brightmoor Logistics Corp.", company.Token, "ORGANIZATION");
         var companyBefore = System.Text.Json.JsonSerializer.Serialize(new[] { company, companyVariant });
