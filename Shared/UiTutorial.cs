@@ -104,7 +104,9 @@ public sealed class TutorialWindow : Window
     public void Move(int delta)
     {
         StepIndex = Math.Clamp(StepIndex + delta, 0, TutorialGuide.Steps.Count - 1);
-        RenderStep(); next.Focus();
+        RenderStep();
+        if (delta < 0 && back.IsEnabled) back.Focus();
+        else next.Focus();
     }
     private void RenderStep()
     {

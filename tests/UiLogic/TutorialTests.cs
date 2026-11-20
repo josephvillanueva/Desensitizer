@@ -87,6 +87,11 @@ static class TutorialTests
                         }
                         results.Add(($"tutorial: equal size and fixed button positions at {scale} percent", stable && original.All(bounds => bounds.Width == original[0].Width && bounds.Height == original[0].Height)));
                         results.Add(($"tutorial: footer remains visible through Finish at {scale} percent", visible && Equals(buttons[^1].Content, "Finish tutorial")));
+                        buttons[1].Focus();
+                        tour.Move(-1);
+                        results.Add(($"tutorial: Back keeps keyboard focus at {scale} percent", buttons[1].IsFocused));
+                        tour.Move(-100);
+                        results.Add(($"tutorial: first step focuses Next when Back becomes disabled at {scale} percent", buttons[2].IsFocused));
                         tour.Close();
                         tour = null;
                     }
