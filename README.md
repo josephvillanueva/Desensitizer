@@ -15,6 +15,10 @@ Multiple model agreement is an evidence signal, not a calibrated probability. Mo
 
 Two reviewers can support replacement; an eligible direct identifier can also be supported by one reviewer and an independent detector. Category disagreements, analyst decisions and export safeguards still apply. Dedicated structured table-context review currently applies to DOCX. XLSX/PPTX review extracted cell/slide text with format-specific structure checks.
 
+## How short names are handled
+
+When a document explicitly introduces a short name, such as "Nightjar Gateway (also called Nightjar)", the apps can use one token for both forms. Both must be detected in the same document and category (project or system), with one clear match. Ambiguous matches stay separate. Check the restore preview because a shared token can restore one spelling for both forms.
+
 ## What it demonstrates
 
 - Token mappings for names, organizations, contact details, addresses and identifying references, while retaining business-rule context, tables and ordinary quantities where supported.

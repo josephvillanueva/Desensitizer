@@ -71,7 +71,7 @@ namespace Desensitizer
       return ReviewSection(host.EnsureReady(cancellationToken),section,cancellationToken,prompt);
      }
     }
-    var found=new List<Candidate>();var tableSearchStart=0;
+    var found=new List<Candidate>();var tableSearchStart=0;List<Candidate>? contextAnchors=null;string? schemaJson=null;
     for(var i=0;i<sections.Count;i++)
     {
      cancellationToken.ThrowIfCancellationRequested();
@@ -81,8 +81,10 @@ namespace Desensitizer
      if(!ReviewTriage.NeedsModelReview(sections[i])){outcome.SectionsSkippedByTriage++;continue;}
      try
      {
-      var prompt=SystemPrompt+DocumentPrivacyPolicy.ReviewContract+DocumentPrivacyPolicy.Context(text,documentAnchors,sections[i])+tablePart;
-      var cacheConfiguration=ExportReviewCache.Configuration(runtime,model,prompt+LocalReviewJson.StrictPrompt+JsonSerializer.Serialize(LocalReviewJson.ResponseSchema(Categories)));
+      contextAnchors??=DocumentPrivacyPolicy.ContextAnchors(text,documentAnchors);
+      var prompt=SystemPrompt+DocumentPrivacyPolicy.ReviewContract+DocumentPrivacyPolicy.Context(contextAnchors,sections[i])+tablePart;
+      schemaJson??=JsonSerializer.Serialize(LocalReviewJson.ResponseSchema(Categories));
+      var cacheConfiguration=ExportReviewCache.Configuration(runtime,model,prompt+LocalReviewJson.StrictPrompt+schemaJson);
       var sectionFindings=activeCache.Review(cacheConfiguration,sections[i],()=>Review(sections[i],prompt),cancellationToken);
       found.AddRange(sectionFindings);
       if(sectionFindings.Count>0)findings?.Invoke(sectionFindings);
@@ -91,6 +93,7 @@ namespace Desensitizer
      catch(Exception error) when(error is not OutOfMemoryException)
      {
       // Isolate the failure. The section is reported, never treated as empty.
+      if(error is OperationCanceledException { InnerException: TimeoutException })host.Stop();
       outcome.FailedSections.Add(new SectionFailure{Reviewer="Qwen",SectionIndex=i+1,SectionCount=sections.Count,Reason=LocalReviewResult.SafeReason(error)});
      }
     }
@@ -131,7 +134,8 @@ namespace Desensitizer
    try
    {
     try{return ReviewSectionOnce(client,section,token,prompt);}
-    catch(InvalidDataException){return ReviewSectionOnce(client,section,token,prompt+LocalReviewJson.StrictPrompt);}
+    // Retry independently. Parent hints may contain values absent from this excerpt.
+    catch(InvalidDataException){return ReviewSectionOnce(client,section,token,LocalReviewJson.StrictPrompt);}
    }
    catch(InvalidDataException) when(retryDepth<3&&section.Length>450)
    {
@@ -140,8 +144,8 @@ namespace Desensitizer
     var middle=section.Length/2;
     var left=section.Substring(0,Math.Min(section.Length,middle+90));
     var right=section.Substring(Math.Max(0,middle-90));
-    return MergeReviewerFindings(ReviewSection(client,left,token,prompt,retryDepth+1)
-     .Concat(ReviewSection(client,right,token,prompt,retryDepth+1)));
+    return MergeReviewerFindings(ReviewSection(client,left,token,SystemPrompt+DocumentPrivacyPolicy.ReviewContract,retryDepth+1)
+     .Concat(ReviewSection(client,right,token,SystemPrompt+DocumentPrivacyPolicy.ReviewContract,retryDepth+1)));
    }
   }
 

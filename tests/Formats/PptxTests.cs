@@ -190,6 +190,65 @@ static class PptxTests
         show.Add(("[Content_Types].xml", presentationPart.Content.Replace("presentation.main+xml", "slideshow.main+xml")));
         check("Slide show files are refused", Kit.Throws(() => DocumentProcessor.ReadText(Write(dir, "show.pptx", show)), "plain PowerPoint"));
 
+        const string ruleParagraph = "<a:p><a:r><a:t>Approval required above 500 units</a:t></a:r></a:p>";
+        var ruleDeck = Write(dir, "table-rule.pptx", Parts().Select(part =>
+            (part.Name, part.Name == "ppt/slides/slide1.xml"
+                ? part.Content.Replace("Owner</a:t></a:r></a:p>", "Owner</a:t></a:r></a:p>" + ruleParagraph)
+                : part.Content)));
+        var protectedRule = Path.Combine(dir, "table-rule-protected.pptx");
+        var restoredRule = Path.Combine(dir, "table-rule-restored.pptx");
+        DocumentProcessor.Desensitize(ruleDeck, protectedRule, Maps);
+        DocumentProcessor.Rehydrate(protectedRule, restoredRule, Maps);
+        const string expectedRule = "Slide 1 table row 1 column 1: Approval required above 500 units";
+        check("Export and restore retain the approval rule in its original table cell",
+            DocumentProcessor.ReadText(protectedRule).Contains(expectedRule) && DocumentProcessor.ReadText(restoredRule).Contains(expectedRule));
+        var misplacedRule = Path.Combine(dir, "table-rule-moved.pptx");
+        Tamper(protectedRule, misplacedRule, "ppt/slides/slide1.xml", xml => xml.Replace(ruleParagraph, "")
+            .Replace("<a:p><a:r><a:t>Region", ruleParagraph + "<a:p><a:r><a:t>Region"));
+        check("Audit rejects moving a rule to the next column while keeping paragraph order",
+            DocumentProcessor.ReadText(misplacedRule).Contains("Slide 1 table row 1 column 2: Approval required above 500 units")
+            && Kit.Throws(() => format.Audit(ruleDeck, misplacedRule, Maps), "table 1, row 1, column 1"));
+
+        var mergedSource = Write(dir, "merged-heading.pptx", Parts().Select(part =>
+            (part.Name, part.Name == "ppt/slides/slide1.xml"
+                ? part.Content.Replace("<a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:t>Owner",
+                    "<a:tc gridSpan=\"2\"><a:txBody><a:bodyPr/><a:p><a:r><a:t>Approval required above 500 units")
+                    .Replace("<a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:t>Region</a:t></a:r></a:p>",
+                        "<a:tc hMerge=\"1\"><a:txBody><a:bodyPr/><a:p/>")
+                : part.Content)));
+        var mergedOut = Path.Combine(dir, "merged-out.pptx");
+        var mergedRestored = Path.Combine(dir, "merged-restored.pptx");
+        DocumentProcessor.Desensitize(mergedSource, mergedOut, Maps);
+        DocumentProcessor.Rehydrate(mergedOut, mergedRestored, Maps);
+        check("Merged approval heading spans both columns through export and restoration",
+            new[] { mergedOut, mergedRestored }.All(path =>
+            {
+                var xml = Kit.Read(path)["ppt/slides/slide1.xml"];
+                return xml.Contains("gridSpan=\"2\"") && xml.Contains("hMerge=\"1\"")
+                    && xml.Contains("Approval required above 500 units");
+            }));
+        foreach (var (attribute, from, to) in new[] {
+            ("gridSpan", "gridSpan=\"2\"", "gridSpan=\"1\""),
+            ("rowSpan", "gridSpan=\"2\"", "gridSpan=\"2\" rowSpan=\"2\""),
+            ("hMerge", "hMerge=\"1\"", "hMerge=\"0\""),
+            ("vMerge", "hMerge=\"1\"", "hMerge=\"1\" vMerge=\"1\"") })
+        {
+            var changed = Path.Combine(dir, "merge-changed-" + attribute + ".pptx");
+            Tamper(mergedOut, changed, "ppt/slides/slide1.xml", xml => xml.Replace(from, to));
+            check("Audit rejects changed " + attribute + " with identical paragraphs",
+                Kit.Throws(() => format.Audit(mergedSource, changed, Maps), "table merge changed"));
+        }
+        var equivalent = Path.Combine(dir, "merge-equivalent.pptx");
+        Tamper(mergedOut, equivalent, "ppt/slides/slide1.xml", xml =>
+            xml.Replace("hMerge=\"1\"", "hMerge=\"true\" vMerge=\"false\" rowSpan=\"1\" gridSpan=\"1\""));
+        format.Audit(mergedSource, equivalent, Maps);
+        check("Audit accepts equivalent merge flags and explicit default spans", true);
+
+        var invalidMerge = Path.Combine(dir, "merge-invalid.pptx");
+        Tamper(mergedOut, invalidMerge, "ppt/slides/slide1.xml", xml => xml.Replace("hMerge=\"1\"", "hMerge=\"invalid\""));
+        check("Malformed merge flags give a readable export error",
+            Kit.Throws(() => format.Audit(mergedSource, invalidMerge, Maps), "invalid merge setting"));
+
         var tampered = Path.Combine(dir, "t1.pptx");
         Tamper(output, tampered, "ppt/slides/slide1.xml", s => s.Replace("[ORGANIZATION_001] logo", "Zorvex Holdings logo"));
         check("Audit rejects a copy that still holds a selected value in a shape name", Kit.Throws(() => format.Audit(source, tampered, Maps), "Export blocked"));

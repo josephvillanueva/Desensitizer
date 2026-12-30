@@ -51,6 +51,7 @@ namespace Desensitizer
   {
    var candidates=new List<Candidate>();
    candidates.AddRange(Email.Matches(text).Cast<Match>().Select(m=>new Candidate{Value=m.Value.Trim(),Category="EMAIL"}));
+   candidates.AddRange(IdentityFields.Find(text,candidates.ToArray()));
    var idSpans=new List<(int Start,int End,string Value)>();
    foreach(Match m in LabelledId.Matches(text))
    {

@@ -1,4 +1,4 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0-windows</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
-  <ItemGroup><ProjectReference Include="../../../Desensitizer/Desensitizer.csproj"/><Compile Include="../Program.cs" Link="Program.cs"/><Compile Include="../EnvelopeReliabilityTests.cs" Link="EnvelopeReliabilityTests.cs"/><Compile Include="../TokenBoundaryTests.cs" Link="TokenBoundaryTests.cs"/><Compile Include="../DocumentIdentityTests.cs" Link="DocumentIdentityTests.cs"/></ItemGroup>
+  <ItemGroup><ProjectReference Include="../../../Desensitizer/Desensitizer.csproj"/><Compile Include="../Program.cs" Link="Program.cs"/><Compile Include="../EnvelopeReliabilityTests.cs" Link="EnvelopeReliabilityTests.cs"/><Compile Include="../TokenBoundaryTests.cs" Link="TokenBoundaryTests.cs"/><Compile Include="../DocumentIdentityTests.cs" Link="DocumentIdentityTests.cs"/><Compile Include="../OptimizationEquivalenceTests.cs" Link="OptimizationEquivalenceTests.cs"/></ItemGroup>
 </Project>

@@ -46,6 +46,7 @@ internal static class Program
         EnvelopeReliabilityTests.Run(Check);
         TokenBoundaryTests.Run(Check);
         DocumentIdentityTests.Run(Check);
+        OptimizationEquivalenceTests.Run(Check);
         Console.WriteLine($"Checks: {passed} passed, {failed} failed. Fake HTTP responses only, no live models.");
         return failed==0?0:1;
     }

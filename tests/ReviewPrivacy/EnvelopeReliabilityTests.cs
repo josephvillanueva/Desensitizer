@@ -19,6 +19,10 @@ internal static class EnvelopeReliabilityTests
     public static void Run(Action<string, bool> check)
     {
         ParserShapes(check);
+        check("HTTP deadline and user cancellation have distinct private reasons",
+            LocalReviewResult.SafeReason(new TaskCanceledException(Secret, new TimeoutException(Secret)))
+                == LocalReviewResult.SafeReason(new TimeoutException())
+            && LocalReviewResult.SafeReason(new OperationCanceledException()) != LocalReviewResult.SafeReason(new TimeoutException()));
 #if AI_APP
         foreach (var reviewer in new[] { "Qwen", "NuExtract", "Gemma" }) RetryResponses(check, reviewer);
 #else
@@ -92,6 +96,32 @@ internal static class EnvelopeReliabilityTests
             List<Candidate>? result = null;
             var failure = Catch(() => result = Review(client, reviewer));
             check(reviewer + " truncated envelope retries without accepting partial content", failure == null && handler.Calls == 2 && result?.SingleOrDefault()?.Value == "Elena Vale");
+        }
+        if (reviewer == "NuExtract")
+        {
+            using var split = new SequenceHandler(i => i < 2 ? Truncated(reviewer) : Valid(reviewer));
+            using var client = Client(split);
+            var section = Section + "\n" + new string('x', 180) + "\n" + Section;
+            var recovered = Review(client, reviewer, section: section);
+            check("NuExtract retries a dense short block with two validated excerpts",
+                split.Calls == 4 && split.Requests.All(NativeRequest) && recovered.Single().Value == "Elena Vale");
+        }
+        if (reviewer != "NuExtract")
+        {
+            using var handler = new SequenceHandler(i => Valid(reviewer, i == 0 ? "Invented Person" : "Elena Vale"));
+            using var client = Client(handler);
+            var result = Review(client, reviewer);
+            check(reviewer + " retries without parent hints and accepts only the grounded name",
+                handler.Requests.Count == 2 && handler.Requests[0].Contains("Invented Person")
+                && !handler.Requests[1].Contains("Invented Person") && result.Single().Value == "Elena Vale");
+
+            using var split = new SequenceHandler(i => i < 2 ? Truncated(reviewer) : Valid(reviewer));
+            using var splitClient = Client(split);
+            var section = Section + new string(' ', 520) + Section;
+            var recovered = Review(splitClient, reviewer, section: section);
+            check(reviewer + " split children cannot inherit parent hints",
+                split.Calls == 4 && split.Requests.Skip(2).All(r => !r.Contains("Invented Person"))
+                && recovered.Single().Value == "Elena Vale");
         }
         using (var handler = new SequenceHandler(_ => Valid(reviewer, "Invented Person")))
         using (var client = Client(handler))
@@ -193,7 +223,7 @@ internal static class EnvelopeReliabilityTests
         => JsonSerializer.Serialize(new { choices = new[] { new { message = new { content }, finish_reason = reason } } });
     private static HttpClient Client(SequenceHandler handler) => new(handler) { BaseAddress = new Uri("http://127.0.0.1:1") };
 
-    private static List<Candidate> Review(HttpClient client, string reviewer, CancellationToken token = default)
+    private static List<Candidate> Review(HttpClient client, string reviewer, CancellationToken token = default, string section = Section)
     {
         var method = typeof(LocalAiReview).GetMethod("ReviewSection", BindingFlags.NonPublic | BindingFlags.Static)!;
 #if AI_APP
@@ -202,9 +232,9 @@ internal static class EnvelopeReliabilityTests
         definitionType.GetProperty("Name")!.SetValue(definition, reviewer);
         definitionType.GetProperty("Prompt")!.SetValue(definition, "Review exact identifying spans.");
         definitionType.GetProperty("Source")!.SetValue(definition, "AI " + reviewer);
-        object?[] args = { client, definition, Section, token, "Business context.", 0 };
+        object?[] args = { client, definition, section, token, "Business context. Invented Person", 0 };
 #else
-        object?[] args = { client, Section, token, "Review exact identifying spans.", 0 };
+        object?[] args = { client, section, token, "Review exact identifying spans. Invented Person", 0 };
 #endif
         try { return (List<Candidate>)method.Invoke(null, args)!; }
         catch (TargetInvocationException exception) when (exception.InnerException != null)

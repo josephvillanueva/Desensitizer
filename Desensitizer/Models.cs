@@ -39,5 +39,5 @@ namespace Desensitizer
   private static bool AreStrongPersonAliases(string left,string right) => PersonIdentity.AreAliases(left,right);
   public static string Normalize(string value)=>string.Join(" ",value.Trim().Split((char[])null!,StringSplitOptions.RemoveEmptyEntries)).ToUpperInvariant();
  }
- public sealed class Candidate { public bool RequiresContextReview {get;set;} public string Value {get;set;}=""; public string Category {get;set;}=""; public double Confidence {get;set;}=0.7; public string Source {get;set;}="Rules"; public List<string> DetectionSources {get;set;}=new List<string>(); public string Explanation {get;set;}="Built-in deterministic recognizer"; }
+ public sealed class Candidate { /* Every field, including any added later; the caller replaces the list. */ public Candidate Clone()=>(Candidate)MemberwiseClone(); public bool RequiresContextReview {get;set;} public string Value {get;set;}=""; public string Category {get;set;}=""; public double Confidence {get;set;}=0.7; public string Source {get;set;}="Rules"; public List<string> DetectionSources {get;set;}=new List<string>(); public string Explanation {get;set;}="Built-in deterministic recognizer"; }
 }

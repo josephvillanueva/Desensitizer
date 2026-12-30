@@ -23,27 +23,83 @@ internal static class OoxmlText
         {
             From = forward ? mapping.OriginalValue : mapping.Token,
             To = forward ? mapping.Token : mapping.OriginalValue,
-            Marker = markerPrefix + index,
+            // Terminate the index so marker 1 cannot consume the start of marker 10.
+            Marker = markerPrefix + index + "\uE001",
         }).ToList();
         foreach (var r in replacements) DocumentProcessor.ReplaceAcrossRuns(nodes, r.From, r.Marker, forward);
         foreach (var r in replacements) DocumentProcessor.ReplaceAcrossRuns(nodes, r.Marker, r.To, false);
     }
 
-    private static readonly Regex HeaderCode = new(@"(&""[^""]*""|&\d+|&[LCRBIUESXYPNDTZFAG&])", RegexOptions.CultureInvariant);
+    // Excel uses && for a printed ampersand. Consume escaped pairs as part of
+    // literal text, even when the next letter could start a formatting field.
+    private static readonly Regex HeaderPart = new(
+        @"(?<literal>(?:[^&]+|&&)+)|(?<style>&""[^""]*""|&K(?:[0-9A-Fa-f]{6}|[0-9A-Fa-f]{2}(?:[+-][0-9]{2}|\.[+-][0-9]{3}))|&\d+|&[BIUESXY])|&[LCRPNDTZFAG]|&",
+        RegexOptions.CultureInvariant);
 
-    // Header and footer text carries codes glued to the words (&LName, &CPage &P). The words are
-    // handled piece by piece so a code letter never hides a value from a word boundary.
-    public static string MapHeader(string text, Func<string, string> change)
+    // Section selectors route subsequent content. Returning to a section appends
+    // to its previous text, even when another section was written in between.
+    private static IEnumerable<List<Match>> PrintSections(IEnumerable<Match> parts)
     {
-        var pieces = HeaderCode.Split(text);
-        for (var i = 0; i < pieces.Length; i += 2) pieces[i] = change(pieces[i]);
-        return string.Concat(pieces);
+        var sections = new Dictionary<string, List<Match>>();
+        var current = "&C";
+        foreach (var part in parts)
+        {
+            if (part.Value is "&L" or "&C" or "&R")
+            {
+                current = part.Value;
+                continue;
+            }
+            if (!sections.TryGetValue(current, out var section))
+            {
+                section = new List<Match>();
+                sections.Add(current, section);
+            }
+            section.Add(part);
+        }
+        return sections.Values;
     }
 
-    public static IEnumerable<string> HeaderPieces(string text) => HeaderCode.Split(text).Where((_, i) => i % 2 == 0);
+    private static bool Literal(Match part) => part.Groups["literal"].Success;
+    private static string Visible(Match part) => part.Value.Replace("&&", "&");
 
-    // The words of a header with every code replaced by a space.
-    public static string PlainHeader(string text) => string.Join(" ", HeaderPieces(text).Where(p => p.Length > 0)).Trim();
+    public static string MapHeader(string text, List<Mapping> mappings, bool forward)
+    {
+        var parts = HeaderPart.Matches(text).Cast<Match>().ToArray();
+        var literals = parts.Where(Literal).ToDictionary(part => part.Index, part => new XElement("t", Visible(part)));
+        foreach (var section in PrintSections(parts))
+        {
+            var runs = new List<XElement>();
+            void ApplyRuns()
+            {
+                if (runs.Count == 1)
+                    runs[0].Value = FormatSupport.Apply(runs[0].Value, mappings, forward);
+                else if (runs.Count > 1)
+                    ReplaceInRuns(runs, mappings, forward);
+                runs.Clear();
+            }
+
+            foreach (var part in section)
+            {
+                if (Literal(part)) runs.Add(literals[part.Index]);
+                else if (!part.Groups["style"].Success) ApplyRuns(); // A dynamic field interrupts a name.
+            }
+            ApplyRuns();
+        }
+        return string.Concat(parts.Select(part => literals.TryGetValue(part.Index, out var node)
+            ? node.Value.Replace("&", "&&") : part.Value));
+    }
+
+    public static IEnumerable<string> HeaderPieces(string text) =>
+        HeaderPart.Matches(text).Cast<Match>().Where(Literal).Select(Visible);
+
+    public static IEnumerable<string> HeaderSections(string text) =>
+        PrintSections(HeaderPart.Matches(text).Cast<Match>())
+            .Select(section => string.Concat(section.Where(Literal).Select(Visible)));
+
+    public static string PlainHeader(string text) =>
+        string.Join(" ", PrintSections(HeaderPart.Matches(text).Cast<Match>()).Select(section =>
+            string.Concat(section.Select(part => Literal(part) ? Visible(part) : part.Groups["style"].Success ? "" : " ")).Trim())
+            .Where(section => section.Length > 0));
 
     public static string Joined(IEnumerable<XElement> nodes) => string.Concat(nodes.Select(n => n.Value));
 

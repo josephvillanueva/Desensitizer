@@ -85,6 +85,27 @@ internal static class Program
 
     private static void HostPortGuardTests()
     {
+        // A TCP connection can succeed while the HTTP health response never arrives.
+        foreach (var cancel in new[] { false, true })
+        {
+            TcpListener? stalled = null;
+            using var probeCancellation = new CancellationTokenSource();
+            using var probe = new LlamaServerHost("fake-runtime", "fake-model", (port, key) => Sleeper(), null, null,
+                (port, pid) =>
+                {
+                    stalled ??= Listen(port);
+                    if (cancel) probeCancellation.CancelAfter(100);
+                    return PortOwnership.Child;
+                }) { StartupTimeout = TimeSpan.FromMilliseconds(cancel ? 2500 : 500) };
+            var elapsed = Stopwatch.StartNew();
+            Exception? error = null;
+            try { probe.EnsureReady(probeCancellation.Token); } catch (Exception ex) { error = ex; }
+            finally { stalled?.Stop(); }
+            Check("Stalled health probe respects " + (cancel ? "user cancellation" : "startup deadline"),
+                (cancel ? error is OperationCanceledException : error is TimeoutException)
+                && stalled != null && !probe.IsRunning && elapsed.Elapsed < TimeSpan.FromSeconds(5));
+        }
+
         // A foreign program owns the port: nothing may be sent to it.
         TcpListener? impostor = null;
         using (var host = new LlamaServerHost("fake-runtime", "fake-model", (port, key) => Sleeper(), null, null,

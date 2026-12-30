@@ -13,6 +13,7 @@ public sealed class EntityOccurrence
     public int Length { get; set; }
     public string Token { get; set; } = "";
     public string Evidence { get; set; } = "";
+    public string? DeclaredProjectAlias { get; set; }
 }
 
 public static class OccurrenceIdentity
@@ -57,6 +58,7 @@ public static class OccurrenceIdentity
                 mapping.Occurrences.Add(new EntityOccurrence
                 {
                     FileId = fileId, Start = match.Index, Length = match.Length,
+                    DeclaredProjectAlias = ProjectIdentity.ReadAlias(mapping, text, match.Index + match.Length),
                     Token = resolved ? tokens[0] : mapping.Token,
                     Evidence = resolved ? "Explicit alias declaration in the same paragraph" : "Exact source occurrence; identity not inferred"
                 });

@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Threading;
 
 namespace Desensitizer;
 
@@ -8,10 +9,11 @@ namespace Desensitizer;
 // not an overwrite-in-place copy. Unsupported replacement fails closed.
 public static class AtomicOutput
 {
-    public static void Copy(string sourcePath, string destinationPath)
+    public static void Copy(string sourcePath, string destinationPath, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(destinationPath);
+        cancellationToken.ThrowIfCancellationRequested();
         var source = Path.GetFullPath(sourcePath);
         var destination = Path.GetFullPath(destinationPath);
         if (string.Equals(source, destination, StringComparison.OrdinalIgnoreCase))
@@ -26,10 +28,17 @@ public static class AtomicOutput
             using (var output = new FileStream(staged, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 createdStaging = true;
-                input.CopyTo(output);
+                var buffer = new byte[81920];
+                int read;
+                while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    output.Write(buffer, 0, read);
+                }
                 output.Flush(flushToDisk: true);
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             if (File.Exists(destination))
                 File.Replace(staged, destination, null);
             else

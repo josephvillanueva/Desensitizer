@@ -146,6 +146,7 @@ public static class PersonIdentity
         }
         // Companies are consolidated with the same call, so every caller (UI, export, benchmark) gets both.
         CompanyIdentity.Consolidate(mappings);
+        ProjectIdentity.Consolidate(mappings);
     }
 
     private static bool IsAutomaticToken(string? token)

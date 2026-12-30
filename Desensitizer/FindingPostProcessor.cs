@@ -38,12 +38,11 @@ namespace Desensitizer
     additions.Add(new Candidate{Value=role,Category="ROLE",Confidence=0.85,Source="Contextual role",Explanation="Reference title may identify a person when combined with surrounding details. Review before sharing."});
    }
    var introductions=new Dictionary<string,List<string>>();
+   var introductionCache=new Dictionary<string,List<(string Value,bool Quoted)>>(StringComparer.Ordinal);
    foreach(var finding in findings.Where(x=>x.Category=="ORGANIZATION"||x.Category=="VENDOR"||x.Category=="DEPARTMENT"))
    {
-    foreach(Match name in Regex.Matches(text,Regex.Escape(finding.Value),RegexOptions.IgnoreCase|RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(500)))
+    foreach(var (value,quotedAcronym) in IntroductionWindow.Find(text,finding.Value,introductionCache))
     {
-     var suffix=text.Substring(name.Index+name.Length);
-     if(!CompanyIdentity.TryReadIntroduction(suffix,out var value,out var quotedAcronym))continue;
      if(value.Equals(finding.Value,StringComparison.OrdinalIgnoreCase))continue;
      CompanyIdentity.RememberIntroduction(introductions,value,finding.Value,quotedAcronym);
      additions.Add(new Candidate{Value=value,Category=finding.Category,Confidence=0.85,Source="Related acronym",Explanation="Acronym printed beside a detected organization. Review together with its full name. "+CompanyIdentity.NoteFor(finding.Value,quotedAcronym)});

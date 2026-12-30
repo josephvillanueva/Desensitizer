@@ -265,11 +265,12 @@ namespace Desensitizer
  public sealed class ExportCompleteDialog : Window
  {
   public ExportOpenAction Action {get;private set;}=ExportOpenAction.Done;
-  public ExportCompleteDialog(string filePath,string description)
+  public ExportCompleteDialog(string filePath,string description,bool restored=false)
   {
-   DialogLayout.Configure(this,"Export complete",510,270,true);
+   DialogLayout.Configure(this,restored?"Restoration complete":"Export complete",510,270,true);
    var panel=DialogLayout.Panel();
-   panel.Children.Add(new TextBlock{Text="✓  File ready",FontSize=19,FontWeight=FontWeights.SemiBold,Foreground=new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(24,121,78))});
+   panel.Children.Add(new TextBlock{Text=restored?"Private copy restored":"✓  File ready",FontSize=19,FontWeight=FontWeights.SemiBold,Foreground=new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(24,121,78))});
+   if(restored)panel.Children.Add(DialogLayout.Note("This copy contains restored identifying information. Keep it private.",12));
    panel.Children.Add(new TextBlock{Text=description,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,10,0,12),Foreground=DialogLayout.Muted});
    panel.Children.Add(new TextBlock{Text=Path.GetFileName(filePath),FontWeight=FontWeights.SemiBold,TextTrimming=TextTrimming.CharacterEllipsis,ToolTip=filePath});
    panel.Children.Add(new TextBlock{Text=Path.GetDirectoryName(filePath),FontSize=12,Foreground=DialogLayout.Muted,TextTrimming=TextTrimming.CharacterEllipsis,Margin=new Thickness(0,3,0,0),ToolTip=filePath});

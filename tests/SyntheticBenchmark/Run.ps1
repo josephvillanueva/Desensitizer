@@ -8,15 +8,27 @@ param(
     [int]$Entities = 60,
     # Parent folder for new timestamped result folders. Default: tests/SyntheticBenchmark/results (git-ignored).
     [string]$Results = '',
-    [string]$Dotnet = $(if ($env:DOTNET_EXE) { $env:DOTNET_EXE } else { 'dotnet' })
+    [string]$Dotnet = $env:DOTNET_EXE,
+    [string]$PackageRoot = $env:DESENSITIZER_PACKAGE_ROOT
 )
 $ErrorActionPreference = 'Stop'
 $repo = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 Set-Location $repo
+if (!$Dotnet) {
+    $localSdk = Join-Path $repo 'work\dotnet8\dotnet.exe'
+    $Dotnet = if (Test-Path -LiteralPath $localSdk) { $localSdk } else { 'dotnet' }
+}
 if ($Mode -eq 'Full') {
     # Explicit model paths for a separately provisioned local distribution.
     $packageName = if ($App -eq 'AI') { 'AI Desensitizer Portable Latest' } else { 'Desensitizer Portable Latest' }
-    $package = Join-Path ([Environment]::GetFolderPath('Desktop')) $packageName
+    # Keep machine-specific install paths out of version control.
+    $rootFile = Join-Path $repo 'work/benchmark-package-root.txt'
+    if (!$PackageRoot -and (Test-Path -LiteralPath $rootFile -PathType Leaf)) {
+        $PackageRoot = (Get-Content -LiteralPath $rootFile -Raw).Trim()
+    }
+    if (!$PackageRoot) { $PackageRoot = [Environment]::GetFolderPath('Desktop') }
+    $package = Join-Path $PackageRoot $packageName
+    if (!(Test-Path -LiteralPath $package -PathType Container)) { throw 'Portable folder missing. Specify -PackageRoot with the parent of the installed app folders.' }
     $env:DESENSITIZER_DEV = '1'   # live benchmark only: the path overrides below are honoured only with this flag
     $env:DESENSITIZER_ANALYZER_PATH = Join-Path $package 'analyzer/DesensitizerAnalyzer.exe'
     $env:DESENSITIZER_GLINER_PATH = Join-Path $package 'model-packs/business-context/BusinessContextAnalyzer.exe'

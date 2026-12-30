@@ -179,6 +179,7 @@ static class SmokeTests
                     ("MappingDialog", () => new MappingDialog()),
                     ("DeepCheckChoiceDialog", () => new DeepCheckChoiceDialog()),
                     ("ExportCompleteDialog", () => new ExportCompleteDialog(Path.Combine(work, "out.docx"), "Done.")),
+                    ("Restoration complete dialog", () => new ExportCompleteDialog(Path.Combine(work, "restored.docx"), UiMessages.RehydrateDetail(2), restored:true)),
                     ("ReviewListsDialog", () => new ReviewListsDialog(new ProjectReviewPreferences())),
                     ("ResumeChoiceDialog", () => new ResumeChoiceDialog(checkpoint)),
                     ("RehydratePreviewDialog", () => new RehydratePreviewDialog(new RehydratePreview(2,1,1,1,0,0,0))),

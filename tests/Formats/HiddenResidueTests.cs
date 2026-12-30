@@ -33,7 +33,10 @@ static class HiddenResidueTests
             Fixture("XLSX hidden protection value", ".xlsx", Change(XlsxTests.Parts(), "xl/workbook.xml", x => x.Replace("<workbookPr/>", "<workbookPr/><workbookProtection workbookAlgorithmName='" + value + "'/>")), true);
         Fixture("XLSX structural UID", ".xlsx", Change(XlsxTests.Parts(), "xl/worksheets/sheet1.xml", x => x.Replace("<row r=\"1\">", "<row r=\"1\" uid='" + Person + "'>")), true, true);
         Fixture("XLSX encoded formula reconstruction", ".xlsx", Change(XlsxTests.Parts(), "xl/worksheets/sheet1.xml", x => x.Replace("</sheetData>", "<row r='20'><c r='A20' t='str'><f>CHAR(69)&amp;UNICHAR(108)&amp;\"ara Voss-Winter\"</f><v>x</v></c></row></sheetData>")), true);
-        Fixture("XLSX formatting splits identifier", ".xlsx", Change(XlsxTests.Parts(), "xl/worksheets/sheet1.xml", x => x.Replace("</worksheet>", "<headerFooter><evenHeader>&amp;LElara &amp;\"Arial\"Voss-Winter</evenHeader></headerFooter></worksheet>")), true);
+        Fixture("XLSX font change splits identifier", ".xlsx", Change(XlsxTests.Parts(), "xl/worksheets/sheet1.xml", x =>
+            x.Replace("Zorvex Holdings confidential", "Elara &amp;\"Arial\"Voss-Winter")), false);
+        Fixture("XLSX page field separates identifier fragments", ".xlsx", Change(XlsxTests.Parts(), "xl/worksheets/sheet1.xml", x =>
+            x.Replace("Zorvex Holdings confidential", "Elara &amp;PVoss-Winter")), true);
         Fixture("XLSX harmless formula retained", ".xlsx", Change(XlsxTests.Parts(), "xl/worksheets/sheet1.xml", x => x.Replace("</sheetData>", "<row r='20'><c r='A20' t='str'><f>CHAR(65)&amp;\"business rule\"</f><v>x</v></c></row></sheetData>")), false);
 
         Fixture("PPTX comment", ".pptx", Change(PptxTests.Parts(), "ppt/slides/slide1.xml", x => x.Replace("</p:sld>", "<!-- " + Person + " --></p:sld>")), false);

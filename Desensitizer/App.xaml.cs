@@ -12,6 +12,7 @@ namespace Desensitizer
    // Workers (llama-server, Python analyzers) join one job object that Windows
    // closes if this process dies, and workers left by an earlier crash are ended.
    // Failures here must never block startup.
+   try{RegexCacheSetup.Apply();}catch{}
    try{RuntimeJob.Shared.IsActive.ToString();}catch{}
    try{RuntimeOrphanSweep.Sweep(AppContext.BaseDirectory);}catch{}
    crashGuard=new RuntimeCrashGuard(

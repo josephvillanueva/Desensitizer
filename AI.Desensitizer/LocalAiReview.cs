@@ -94,7 +94,7 @@ namespace Desensitizer
        return ReviewSection(host.EnsureReady(cancellationToken),reviewer,section,cancellationToken,context);
       }
      }
-     var found=new List<Candidate>();var tableSearchStart=0;
+     var found=new List<Candidate>();var tableSearchStart=0;List<Candidate>? contextAnchors=null;string? keyTail=null;
      for(var sectionIndex=0;sectionIndex<sections.Count;sectionIndex++)
      {
       cancellationToken.ThrowIfCancellationRequested();
@@ -106,14 +106,17 @@ namespace Desensitizer
       if(!ReviewTriage.NeedsModelReview(section)){outcome.SectionsSkippedByTriage++;continue;}
       try
       {
-       var context=DocumentPrivacyPolicy.ReviewContract+DocumentPrivacyPolicy.Context(text,documentAnchors,section)+tablePart;
-       var cacheConfiguration=ExportReviewCache.Configuration(runtime,reviewer.ModelPath,reviewer.Name+reviewer.Prompt+LocalReviewJson.StrictPrompt+context+LocalReviewJson.NuExtractInput("",Categories)+LocalReviewJson.GemmaInput("","")+JsonSerializer.Serialize(LocalReviewJson.ResponseSchema(Categories))+JsonSerializer.Serialize(LocalReviewJson.NuExtractResponseSchema(Categories)));
+       contextAnchors??=DocumentPrivacyPolicy.ContextAnchors(text,documentAnchors);
+       keyTail??=LocalReviewJson.NuExtractInput("",Categories)+LocalReviewJson.GemmaInput("","")+JsonSerializer.Serialize(LocalReviewJson.ResponseSchema(Categories))+JsonSerializer.Serialize(LocalReviewJson.NuExtractResponseSchema(Categories));
+       var context=DocumentPrivacyPolicy.ReviewContract+DocumentPrivacyPolicy.Context(contextAnchors,section)+tablePart;
+       var cacheConfiguration=ExportReviewCache.Configuration(runtime,reviewer.ModelPath,reviewer.Name+reviewer.Prompt+LocalReviewJson.StrictPrompt+context+keyTail);
        found.AddRange(activeCache.Review(cacheConfiguration,section,()=>Review(section,context),cancellationToken));
       }
       catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested){throw;}
       catch(Exception error) when(error is not OutOfMemoryException)
       {
        // Isolate the failure. The section is reported, never treated as empty.
+       if(error is OperationCanceledException { InnerException: TimeoutException })host.Stop();
        outcome.FailedSections.Add(new SectionFailure{Reviewer=reviewer.Name,SectionIndex=sectionIndex+1,SectionCount=sections.Count,Reason=LocalReviewResult.SafeReason(error)});
       }
      }
@@ -149,18 +152,30 @@ namespace Desensitizer
      // interpret an incomplete answer as an empty finding list.
      // NuExtract has a fixed native template. Repeat that exact request rather
      // than inserting a system prompt or changing sampling/model settings.
-     return ReviewSectionOnce(client,reviewer,section,token,reviewer.Name=="NuExtract"?reviewer.Prompt+context:context+LocalReviewJson.StrictPrompt);
+     return ReviewSectionOnce(client,reviewer,section,token,reviewer.Name=="NuExtract"?reviewer.Prompt:LocalReviewJson.StrictPrompt);
     }
    }
-   catch(InvalidDataException) when(retryDepth<3&&section.Length>450)
+   catch(InvalidDataException) when(retryDepth<3&&section.Length>(reviewer.Name=="NuExtract"?220:450))
    {
     // A dense section can exceed the model's response budget. Retry smaller,
     // overlapping pieces rather than treating a partial JSON answer as valid.
     var middle=section.Length/2;
-    var left=section.Substring(0,Math.Min(section.Length,middle+90));
-    var right=section.Substring(Math.Max(0,middle-90));
-    return MergeReviewerFindings(ReviewSection(client,reviewer,left,token,context,retryDepth+1)
-     .Concat(ReviewSection(client,reviewer,right,token,context,retryDepth+1)));
+    var overlap=reviewer.Name=="NuExtract"?Math.Min(90,section.Length/6):90;
+    var end=middle+overlap;
+    var start=middle-overlap;
+    if(reviewer.Name=="NuExtract")
+    {
+     // Avoid feeding the native extractor partial names when a nearby row
+     // boundary exists. Both overlapping excerpts must still pass validation.
+     var next=section.IndexOf('\n',end,Math.Min(48,section.Length-end));
+     var previous=section.LastIndexOf('\n',start,Math.Min(48,start+1));
+     if(next>=0&&next+1<section.Length)end=next+1;
+     if(previous>=0)start=previous+1;
+    }
+    var left=section.Substring(0,end);
+    var right=section.Substring(start);
+    return MergeReviewerFindings(ReviewSection(client,reviewer,left,token,DocumentPrivacyPolicy.ReviewContract,retryDepth+1)
+     .Concat(ReviewSection(client,reviewer,right,token,DocumentPrivacyPolicy.ReviewContract,retryDepth+1)));
    }
   }
 

@@ -28,6 +28,11 @@ static class AtomicOutputTests
 
         File.WriteAllText(destination, "previous verified output");
         var beforeFailure = Snapshot();
+        var cancelled = false;
+        try { AtomicOutput.Copy(source, destination, new CancellationToken(canceled: true)); }
+        catch (OperationCanceledException) { cancelled = true; }
+        Check("atomic output: Stop before release preserves the existing copy and creates no temporary file",
+            cancelled && File.ReadAllText(destination) == "previous verified output" && Snapshot().SequenceEqual(beforeFailure));
         var lockedFailure = false;
         using (var lockedDestination = new FileStream(destination, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {

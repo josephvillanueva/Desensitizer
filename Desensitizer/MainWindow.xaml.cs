@@ -416,9 +416,9 @@ namespace Desensitizer
    var threshold=candidate.Source=="GLiNER"?0.58:candidate.Source=="Privacy Filter"&&candidate.Category=="DATE"?0.92:candidate.Source=="Privacy Filter"?0.55:0.65;
    return candidate.Confidence>=threshold;
   }
-  private void ShowExportComplete(string filePath,string description)
+  private void ShowExportComplete(string filePath,string description,bool restored=false)
   {
-   var dialog=new ExportCompleteDialog(filePath,description){Owner=this};
+   var dialog=new ExportCompleteDialog(filePath,description,restored){Owner=this};
    dialog.ShowDialog();
    try
    {

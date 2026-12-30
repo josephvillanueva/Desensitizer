@@ -225,10 +225,13 @@ namespace Desensitizer
   // Document text is only ever sent to a server after the OS reports that the
   // listener on the port is the child process this host started. Until then the
   // only thing that happens is polling the TCP table; no request leaves.
+  internal TimeSpan StartupTimeout {get;init;}=TimeSpan.FromSeconds(90);
   private void WaitUntilReady(HttpClient client,Process process,CancellationToken token)
   {
-   var deadline=DateTime.UtcNow.AddSeconds(90);
-   while(DateTime.UtcNow<deadline)
+   // The inference client has a much longer timeout. Bound the HTTP probe itself.
+   using var deadline=CancellationTokenSource.CreateLinkedTokenSource(token);
+   deadline.CancelAfter(StartupTimeout);
+   while(!deadline.IsCancellationRequested)
    {
     token.ThrowIfCancellationRequested();
     if(process.HasExited)throw new InvalidOperationException("The bundled local AI could not start.");
@@ -238,7 +241,8 @@ namespace Desensitizer
     {
      try
      {
-      using var response=client.GetAsync("/health",token).GetAwaiter().GetResult();
+      using var response=client.GetAsync("/health",deadline.Token).GetAwaiter().GetResult();
+      deadline.Token.ThrowIfCancellationRequested();
       if(response.IsSuccessStatusCode)
       {
        // Confirm again after the answer: the answerer must be our child.
@@ -246,10 +250,12 @@ namespace Desensitizer
        throw new InvalidOperationException(ForeignListenerMessage);
       }
      }
+     catch(OperationCanceledException) when(deadline.IsCancellationRequested){break;}
      catch(HttpRequestException){}
     }
-    Thread.Sleep(250);
+    deadline.Token.WaitHandle.WaitOne(250);
    }
+   token.ThrowIfCancellationRequested();
    throw new TimeoutException("The bundled local AI did not become ready in time.");
   }
 

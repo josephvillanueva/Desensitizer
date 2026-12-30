@@ -744,8 +744,7 @@ namespace Desensitizer
     var endPrint=await Task.Run(()=>{try{return (ValueTuple<string,long>?)UiFileFingerprint.Compute(sourcePath);}catch(Exception){return null;}});
     if(startPrint==null||endPrint==null||startPrint.Value!=endPrint.Value)throw new InvalidOperationException(UiFileFingerprint.MismatchMessage);
     SetAnalysisStage(_analysisStages.Length-1,"Saving the validated copy to your chosen location.");
-    await Task.Run(()=>{if(UiOutputPath.IsProtectedDestination(outPath,protectedPaths))throw new InvalidOperationException(UiIssues.ProtectedOutputMessage);AtomicOutput.Copy(tempPath,outPath);});
-    await Task.Delay(280);
+    await Task.Run(()=>{if(UiOutputPath.IsProtectedDestination(outPath,protectedPaths))throw new InvalidOperationException(UiIssues.ProtectedOutputMessage);AtomicOutput.Copy(tempPath,outPath,cancellationToken);});
     selectedFile.Status="Exported: local checks passed"; FilesList.Items.Refresh(); StatusText.Text="Export completed after local checks: "+Path.GetFileName(outPath);
     completedPath=outPath;exportComplete=true;recoveryState.Succeeded(UiRecoveryOperation.Export,selectedFile.Id);
     exportNotice=UiExportScope.ZeroAppliedWarning(UiExportScope.Approved(_project!.Mappings),sourceInput.ScanText);
@@ -830,6 +829,7 @@ namespace Desensitizer
      return (Fingerprint:fingerprint,Preview:preview);
     });
     var review=new RehydratePreviewDialog(preflight.Preview){Owner=this};
+    StatusText.Text="Restoration preview complete.";
     review.ShowDialog();if(!review.RestoreRequested)return;
     var chosenPath=ChooseOutput("Rehydrated",input.FileName); if(chosenPath==null)return;
     var restorePaths=UiOutputPath.Plan(chosenPath,input.FileName,Path.GetTempPath());
@@ -848,7 +848,7 @@ namespace Desensitizer
      AtomicOutput.Copy(staged,outPath);return count;
     });
     StatusText.Text=UiMessages.RehydrateSummary(unknown,Path.GetFileName(outPath));
-    ShowExportComplete(outPath,UiMessages.RehydrateDetail(unknown));
+    ShowExportComplete(outPath,UiMessages.RehydrateDetail(unknown),restored:true);
    }
    catch(Exception ex) { QueueIssue(UiIssues.Failure(IssueKind.RehydrateFailed,ex)); }
    finally{if(staged!=null){try{File.Delete(staged);}catch(IOException){}catch(UnauthorizedAccessException){}}_rehydrating=false;UpdateUiState();}

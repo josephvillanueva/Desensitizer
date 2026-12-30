@@ -250,19 +250,47 @@ public static class DocumentPrivacyPolicy
         return occurrences.Count>0&&occurrences.All(m=>ranges.Any(r=>m.Index>=r.Index&&m.Index+m.Length<=r.Index+r.Length));
     }
 
+    private static bool CoveredNameAndMailbox(string text, string value, List<Candidate> raw)
+    {
+        var parts = value.Split('\n');
+        if (parts.Length != 2 || parts.Any(p => !Regex.IsMatch(p.Trim(), @"^\p{L}+$"))) return false;
+        var hits = Regex.Matches(text, Pattern(value, true), RegexOptions.IgnoreCase);
+        foreach (Match hit in hits)
+        {
+            int split = hit.Value.IndexOf('\n');
+            if (split < 0) return false;
+            var end = hit.Index + split;
+            if (end > 0 && text[end - 1] == '\r') end--;
+            var start = hit.Index + split + 1;
+            if (!raw.Any(c => c.Category == "PERSON" && !c.Value.Contains('\n')
+                && c.Value.EndsWith(" " + parts[0].Trim(), StringComparison.OrdinalIgnoreCase)
+                && text.AsSpan(0, end).EndsWith(c.Value.AsSpan(), StringComparison.OrdinalIgnoreCase))
+                || !raw.Any(c => c.Category == "EMAIL" && c.Value.Contains('@')
+                && c.Value.Length > hit.Index + hit.Length - start
+                && text.AsSpan(start).StartsWith(c.Value.AsSpan(), StringComparison.OrdinalIgnoreCase))) return false;
+        }
+        return hits.Count > 0;
+    }
+
     public static bool IsPublicQuantity(string section,string value)
     {
         const string number=@"(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\d+)";
         if(!Regex.IsMatch(value.Trim(),"^"+number+"$",RegexOptions.IgnoreCase))return false;
-        var ranges=Regex.Matches(section,@"\b(?:up to|at most|maximum(?: of)?|minimum(?: of)?|no more than|at least)\s+"+number+@"\s+(?:announcements?|characters?|attachments?|files?|images?|requests?|records?|items?|days?|years?|months?|hours?|minutes?|seconds?)\b|\b"+number+@"\s+(?:days?|years?|months?|hours?|minutes?|seconds?)\b",RegexOptions.IgnoreCase).Cast<Match>().ToList();
+        var ranges=Regex.Matches(section,@"\b(?:up to|at most|maximum(?: of)?|minimum(?: of)?|no more than|at least)\s+"+number+@"\s+(?:announcements?|characters?|attachments?|files?|images?|requests?|records?|items?|days?|years?|months?|hours?|minutes?|seconds?)\b|\b"+number+@"\s+(?:(?:(?:business|working|calendar)[ \t]+)?days?|years?|months?|hours?|minutes?|seconds?|[KMGT]i?B)\b",RegexOptions.IgnoreCase).Cast<Match>().ToList();
+        // Keep short numeric fragments of dates and requirement labels only
+        // when every occurrence is accounted for. A separate ID must survive.
+        if(Regex.IsMatch(value,@"^[0-9]{1,2}$"))
+            ranges.AddRange(Regex.Matches(section,@"\b(?:[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])|(?:FR|R)-[0-9]+|(?:0?[1-9]|[12][0-9]|3[01])[ \t]+(?i:January|February|March|April|May|June|July|August|September|October|November|December)[ \t]+[0-9]{4})\b").Cast<Match>());
         var occurrences=Regex.Matches(section,Pattern(value,true),RegexOptions.IgnoreCase).Cast<Match>().ToList();
         return occurrences.Count>0&&occurrences.All(m=>ranges.Any(r=>m.Index>=r.Index&&m.Index+m.Length<=r.Index+r.Length));
     }
 
     private static Candidate Copy(Candidate candidate, string value, string? category = null)
     {
-        var result = JsonSerializer.Deserialize<Candidate>(JsonSerializer.Serialize(candidate))!;
+        // Clone keeps every field of each app's Candidate (the AI app has consensus fields); the list is copied, never shared.
+        var result = candidate.Clone();
         result.Value = value; result.Category = category ?? candidate.Category;
+        result.DetectionSources = candidate.DetectionSources?.ToList()!;
         return result;
     }
 
@@ -367,6 +395,11 @@ public static class DocumentPrivacyPolicy
                         result.Add(new Candidate{Value=acronym.Value,Category="ORGANIZATION",Confidence=0.9,Source="Document entity context",Explanation="Named organization reference narrowed from a feature or role heading. The heading is preserved."});
                 continue;
             }
+            // A reviewer can join a surname to the first part of the next cell's
+            // email address. Suppress only a redundant suggestion, never a saved
+            // mapping or a span with any independently occurring use.
+            if (refine && candidate.Category == "PERSON" && value.Contains('\n')
+                && CoveredNameAndMailbox(text, value, raw)) continue;
             // Keep exact name spans when a model includes the next line's role.
             if (candidate.Category == "PERSON" && value.Contains('\n') &&
                 Regex.IsMatch(value, @"\n\s*(?:Business Analyst|Manager|Director|Cluster Head|Department Head)\b", RegexOptions.IgnoreCase))
@@ -506,9 +539,18 @@ public static class DocumentPrivacyPolicy
     }
 
     public static string Context(string text, IEnumerable<Candidate>? candidates, string? section = null)
-    {
-        var anchors=Apply(text,candidates ?? Array.Empty<Candidate>())
+        => Context(ContextAnchors(text, candidates), section);
+
+    // The whole-document part of Context. It does not depend on the section, so a review run
+    // computes it once and reuses it for every section (the prompt text is unchanged).
+    public static List<Candidate> ContextAnchors(string text, IEnumerable<Candidate>? candidates)
+        => Apply(text,candidates ?? Array.Empty<Candidate>())
             .Where(c=>c.Category is "PERSON" or "ORGANIZATION" or "VENDOR" or "DEPARTMENT" or "EMAIL" or "IDENTIFIER")
+            .ToList();
+
+    public static string Context(IReadOnlyList<Candidate> contextAnchors, string? section = null)
+    {
+        var anchors=contextAnchors
             .Where(c=>section==null || Relevant(c,section))
             .OrderBy(c=>c.Value.Length)
             .Select(c=>new{value=c.Value,category=c.Category}).Take(16);

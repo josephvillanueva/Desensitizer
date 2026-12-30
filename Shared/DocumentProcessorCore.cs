@@ -129,12 +129,15 @@ namespace Desensitizer
   public static int Rehydrate(string source,string output,IEnumerable<Mapping> mappings,DocumentPackageContext? context=null)
   {
    var selected=mappings.ToList();
-   // Old combined name/username aliases can carry incompatible restoration
-   // values under one token. Refuse before creating a temporary/output file.
-   // Use the same present-token preview as the UI, including longer custom
-   // tokens, so an unrelated absent conflict does not block another file.
-   if(PersonIdentity.HasLegacyCompositeTokenConflict(selected)&&UiRehydratePreview.Analyze(ReadText(source,context),selected).ConflictingTokenCount>0)
-    throw new InvalidDataException("Restoration stopped: a shared token has incompatible name or username values. Keep the original project and returned file for reference. Create a fresh project and rescan the original document for a new protected copy. Nothing was restored.");
+   if(selected.Any(mapping=>!UiRehydratePreview.HasUsableValues(mapping)))
+    throw new InvalidDataException("Correct the saved mappings with missing tokens or restoration values before restoring a copy.");
+   // Only shared tokens can be ambiguous. Use the preview's alias and overlap rules
+   // so an unrelated collision elsewhere in the project does not block this file.
+   if(selected.GroupBy(mapping=>mapping.Token,StringComparer.Ordinal).Any(group=>group.Skip(1).Any()))
+   {
+    var preview=UiRehydratePreview.Analyze(ReadText(source,context),selected);
+    if(preview.ConflictingTokenCount>0)throw new InvalidDataException(preview.Warning);
+   }
    Transform(source,output,selected,false,out var unknown,null,context,true);return unknown;
   }
 

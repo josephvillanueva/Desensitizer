@@ -19,6 +19,7 @@ static class RehydratePreviewTests
         preview = UiRehydratePreview.Analyze("[PERSON_001] [PERSON_999] [PERSON_999] [EMAIL_111]", new[] { person });
         check("rehydrate preview: unknown occurrences and unique tokens are separate", preview.KnownOccurrences == 1 && preview.UnknownOccurrences == 3 && preview.UnknownTokenCount == 2);
         check("rehydrate preview: unknown tokens are warned about without blocking recognized restoration", preview.CanRestore && preview.Warning.Contains("Unknown tokens"));
+        check("rehydrate preview: mixed tokens explain the available action and what remains", preview.Summary.StartsWith("Ready to restore.") && preview.Warning.Contains("stay unchanged"));
         preview = UiRehydratePreview.Analyze("[PERSON_999]", new[] { person });
         check("rehydrate preview: wrong project has no restorable occurrences", !preview.CanRestore && preview.KnownOccurrences == 0 && preview.UnknownOccurrences == 1);
         preview = UiRehydratePreview.Analyze("No replacement tokens occur here.", new[] { person });
@@ -36,6 +37,7 @@ static class RehydratePreviewTests
         check("rehydrate preview: alias warning explains canonical spelling", preview.Warning.Contains("canonical spelling"));
         preview = UiRehydratePreview.Analyze(person.Token, new[] { person, Map("Marcus Rowan", person.Token) });
         check("rehydrate preview: different people sharing a token block restoration", !preview.CanRestore && preview.ConflictingTokenCount == 1);
+        check("rehydrate preview: recognized but ambiguous tokens show a blocked summary", preview.KnownOccurrences == 1 && preview.Summary.StartsWith("Restoration blocked.") && !preview.Summary.Contains("can be restored"));
         preview = UiRehydratePreview.Analyze(person.Token, new[] { person, Map("Elena", person.Token) });
         check("rehydrate preview: a first name is not guessed to be the same person", !preview.CanRestore);
         preview = UiRehydratePreview.Analyze(person.Token, new[] { person, Map(person.OriginalValue, person.Token, "ORGANIZATION") });
@@ -74,5 +76,32 @@ static class RehydratePreviewTests
         var filesBefore = Directory.GetFiles(folder).Length;
         UiRehydratePreview.Analyze(File.ReadAllText(source), new[] { person });
         check("rehydrate preview: preflight leaves source bytes unchanged and creates no output", originalBytes.SequenceEqual(File.ReadAllBytes(source)) && Directory.GetFiles(folder).Length == filesBefore);
+        var output = Path.Combine(folder, "restored.txt");
+        var adjacentSource = Path.Combine(folder, "adjacent.txt");
+        var longToken = Map("Long value", "ZZZA");
+        var shortToken = Map("Short value", "AAA");
+        File.WriteAllText(adjacentSource, longToken.Token + shortToken.Token);
+        var adjacent = new[] { longToken, shortToken };
+        preview = UiRehydratePreview.Analyze(File.ReadAllText(adjacentSource), adjacent);
+        DocumentProcessor.Rehydrate(adjacentSource, output, adjacent);
+        check("custom tokens: preview and restored text include both adjacent values after an overlap",
+            preview.KnownOccurrences == 2 && preview.KnownTokenCount == 2 && File.ReadAllText(output) == longToken.OriginalValue + shortToken.OriginalValue);
+        File.WriteAllText(output, "Existing output");
+        var ambiguous = adjacent.Append(Map("Different value", shortToken.Token)).ToArray();
+        var blocked = false;
+        try { DocumentProcessor.Rehydrate(adjacentSource, output, ambiguous); }
+        catch (InvalidDataException) { blocked = true; }
+        check("custom tokens: adjacent ambiguous token blocks restoration before replacing output",
+            blocked && File.ReadAllText(output) == "Existing output");
+        File.WriteAllText(output, "Previous copy");
+        foreach (var invalidRow in new[] { Map("Marcus Rowan", person.Token), Map("Missing token", ""), Map("", "[PERSON_008]") })
+        {
+            var refused = false;
+            try { DocumentProcessor.Rehydrate(source, output, new[] { person, invalidRow }); }
+            catch (InvalidDataException) { refused = true; }
+            check("restoration engine: blocked mapping preserves the previous copy", refused && File.ReadAllText(output) == "Previous copy");
+        }
+        DocumentProcessor.Rehydrate(source, output, new[] { person, company, Map("Other Company", company.Token, "ORGANIZATION") });
+        check("restoration engine: unrelated shared token permits a valid restoration", File.ReadAllText(output) == person.OriginalValue);
     }
 }

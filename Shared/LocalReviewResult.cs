@@ -47,6 +47,7 @@ namespace Desensitizer
     return "The local AI response was cut off. The scan is incomplete.";
    return error switch
    {
+    OperationCanceledException { InnerException: TimeoutException } => "The local AI reviewer did not respond within the time limit.",
     OperationCanceledException => "The local AI review was interrupted.",
     System.Text.RegularExpressions.RegexMatchTimeoutException => "A local text check exceeded its time limit.",
     TimeoutException => "The local AI reviewer did not respond within the time limit.",

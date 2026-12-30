@@ -16,10 +16,11 @@ public sealed record RehydratePreview(
 {
     public bool CanRestore => KnownOccurrences > 0 && ConflictingTokenCount == 0 && InvalidMappingCount == 0;
 
-    public string Summary => KnownOccurrences + " recognized project token occurrence" + (KnownOccurrences == 1 ? "" : "s") +
-        " (" + KnownTokenCount + " distinct token" + (KnownTokenCount == 1 ? "" : "s") + ") can be restored.\n\n" +
+    public string Summary => (CanRestore ? "Ready to restore." : "Restoration blocked.") + "\n\n" +
+        KnownOccurrences + " recognized project token occurrence" + (KnownOccurrences == 1 ? "" : "s") +
+        " (" + KnownTokenCount + " distinct token" + (KnownTokenCount == 1 ? "" : "s") + ").\n" +
         UnknownOccurrences + " unrecognized token occurrence" + (UnknownOccurrences == 1 ? "" : "s") +
-        " (" + UnknownTokenCount + " distinct token" + (UnknownTokenCount == 1 ? "" : "s") + ") will stay unchanged.";
+        " (" + UnknownTokenCount + " distinct token" + (UnknownTokenCount == 1 ? "" : "s") + ").";
 
     public string Warning
     {
@@ -27,7 +28,8 @@ public sealed record RehydratePreview(
         {
             var lines = new List<string>();
             if (KnownOccurrences == 0) lines.Add("No recognized project tokens were found. Open the project that created this returned file before restoring it.");
-            if (UnknownOccurrences > 0) lines.Add("Unknown tokens may belong to another project or may have been added by the AI. Inspect the restored copy before using it.");
+            if (UnknownOccurrences > 0) lines.Add("Unknown tokens may belong to another project or may have been added by the AI." +
+                (CanRestore ? " They will stay unchanged. Inspect the restored copy before using it." : ""));
             if (AliasTokenCount > 0) lines.Add("Some tokens represent more than one spelling of the same identity. Restoration uses the project's saved canonical spelling, not necessarily the exact spelling of every original occurrence.");
             if (ConflictingTokenCount > 0) lines.Add("Some tokens refer to incompatible saved mappings, possibly a name combined with different usernames. Nothing can be restored safely from those shared tokens. Keep the original project and returned file for reference. Create a fresh project and rescan the original document to make a new protected copy.");
             if (InvalidMappingCount > 0) lines.Add("Some saved mappings have no usable token or restoration value. Correct those mappings before restoring a copy.");
@@ -38,6 +40,8 @@ public sealed record RehydratePreview(
 
 public static class UiRehydratePreview
 {
+    internal static bool HasUsableValues(Mapping? mapping) => mapping != null &&
+        !string.IsNullOrWhiteSpace(mapping.Token) && !string.IsNullOrWhiteSpace(mapping.OriginalValue);
     private static readonly Regex CanonicalToken = new(@"\[[A-Z_]+_\d{3,}\]", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     // Pass the same mapping list, in the same order, that restoration will use.
@@ -48,8 +52,8 @@ public static class UiRehydratePreview
         ArgumentNullException.ThrowIfNull(text);
         ArgumentNullException.ThrowIfNull(mappings);
         var supplied = mappings.ToList();
-        var invalid = supplied.Count(m => m == null || string.IsNullOrWhiteSpace(m.Token) || string.IsNullOrWhiteSpace(m.OriginalValue));
-        var usable = supplied.Where(m => m != null && !string.IsNullOrWhiteSpace(m.Token) && !string.IsNullOrWhiteSpace(m.OriginalValue)).ToList();
+        var usable = supplied.Where(HasUsableValues).ToList();
+        var invalid = supplied.Count - usable.Count;
         var covered = new bool[text.Length];
         var knownOccurrences = 0;
         var knownTokens = 0;
@@ -63,11 +67,15 @@ public static class UiRehydratePreview
                 var index = text.IndexOf(group.Key, start, StringComparison.Ordinal);
                 if (index < 0) break;
                 var end = index + group.Key.Length;
-                if (!Enumerable.Range(index, group.Key.Length).Any(i => covered[i]))
+                var lastCovered = Array.LastIndexOf(covered, true, end - 1, group.Key.Length);
+                if (lastCovered >= 0)
                 {
-                    for (var i = index; i < end; i++) covered[i] = true;
-                    count++;
+                    // Another occurrence may start inside the uncovered suffix.
+                    start = lastCovered + 1;
+                    continue;
                 }
+                Array.Fill(covered, true, index, group.Key.Length);
+                count++;
                 start = end;
             }
             if (count == 0) continue;
@@ -102,6 +110,7 @@ public static class UiRehydratePreview
         if (group.Select(m => Project.Normalize(m.OriginalValue)).Distinct(StringComparer.Ordinal).Count() == 1) return true;
         if (categories[0] == "PERSON")
             return group.All(a => group.All(b => PersonIdentity.AreAliases(a.OriginalValue, b.OriginalValue)));
+        if (categories[0] is "PROJECT" or "SYSTEM") return ProjectIdentity.Consistent(group);
         if (categories[0] is not ("ORGANIZATION" or "VENDOR")) return false;
 
         // Re-run only the existing conservative company rules on deep copies,

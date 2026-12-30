@@ -69,7 +69,7 @@ static class XlsxTests
             "<dataValidations count=\"1\"><dataValidation type=\"list\" sqref=\"A2\" showInputMessage=\"1\" promptTitle=\"Pick\" prompt=\"Choose a Zorvex Holdings entity\"><formula1>\"Zorvex Holdings,Other\"</formula1></dataValidation></dataValidations>" +
             "<hyperlinks><hyperlink ref=\"A2\" r:id=\"rId5\" display=\"Zorvex site\"/><hyperlink ref=\"A3\" location=\"Archive!A1\" display=\"Go to archive\"/></hyperlinks>" +
             "<pageMargins left=\"0.7\" right=\"0.7\" top=\"0.75\" bottom=\"0.75\" header=\"0.3\" footer=\"0.3\"/><pageSetup orientation=\"portrait\" r:id=\"rId6\"/>" +
-            "<headerFooter><oddHeader>&amp;LZorvex Holdings confidential</oddHeader></headerFooter><drawing r:id=\"rId2\"/><legacyDrawing r:id=\"rId3\"/><tableParts count=\"1\"><tablePart r:id=\"rId4\"/></tableParts></worksheet>";
+            "<headerFooter><oddHeader>&amp;L&amp;KfF0033Zorvex Holdings confidential</oddHeader><oddFooter>&amp;L&amp;K04+25Zorvex Holdings&amp;R&amp;K05.-025Mira Quillon</oddFooter></headerFooter><drawing r:id=\"rId2\"/><legacyDrawing r:id=\"rId3\"/><tableParts count=\"1\"><tablePart r:id=\"rId4\"/></tableParts></worksheet>";
         var sheet1Rels = Decl + $"<Relationships xmlns=\"{PkgRel}\">" +
             $"<Relationship Id=\"rId1\" Type=\"{RelNs}/comments\" Target=\"../comments1.xml\"/><Relationship Id=\"rId2\" Type=\"{RelNs}/drawing\" Target=\"../drawings/drawing1.xml\"/>" +
             $"<Relationship Id=\"rId3\" Type=\"{RelNs}/vmlDrawing\" Target=\"../drawings/vmlDrawing1.vml\"/><Relationship Id=\"rId4\" Type=\"{RelNs}/table\" Target=\"../tables/table1.xml\"/>" +
@@ -111,6 +111,83 @@ static class XlsxTests
         var source = Write(dir, "book.xlsx", Parts());
         var format = DocumentFormats.Require(source);
         check("Workbook source is a valid Excel file for the SDK", CanOpen(source));
+        var numbered = Enumerable.Range(1, 12).Select(i => Kit.Map("Fictional Entity " + i.ToString("D2"), "ORGANIZATION", i)).ToList();
+        var entityNames = string.Join(", ", numbered.Select(m => m.OriginalValue));
+        var entityTokens = string.Join(", ", numbered.Select(m => m.Token));
+        var multiSource = Write(dir, "many-entities.xlsx", Parts().Select(part =>
+            (part.Name, part.Name == "xl/sharedStrings.xml" ? part.Content.Replace("Zorvex Holdings", entityNames) : part.Content)));
+        var multiProtected = Path.Combine(dir, "many-protected.xlsx");
+        var multiRestored = Path.Combine(dir, "many-restored.xlsx");
+        DocumentProcessor.Desensitize(multiSource, multiProtected, numbered);
+        check("Spreadsheet preserves all twelve distinct replacement tokens in order",
+            DocumentProcessor.ReadText(multiProtected).Split('\n').Contains("Sales!A2: " + entityTokens));
+        DocumentProcessor.Rehydrate(multiProtected, multiRestored, numbered);
+        check("Spreadsheet restores all twelve distinct values in order",
+            DocumentProcessor.ReadText(multiRestored).Split('\n').Contains("Sales!A2: " + entityNames));
+
+        var ampName = Kit.Map("Vex&Plume", "ORGANIZATION", 2);
+        var ampSource = Write(dir, "ampersand.xlsx", Parts().Select(part =>
+            (part.Name, part.Name == "xl/worksheets/sheet1.xml"
+                ? part.Content.Replace("Zorvex Holdings confidential", "Vex&amp;&amp;Plume | R&amp;&amp;D | page &amp;P")
+                : part.Content)));
+        var ampProtected = Path.Combine(dir, "ampersand-protected.xlsx");
+        var ampRestored = Path.Combine(dir, "ampersand-restored.xlsx");
+        check("Review shows the literal ampersands in the company and business text",
+            DocumentProcessor.ReadText(ampSource).Contains("Sales oddHeader: Vex&Plume | R&D | page"));
+        DocumentProcessor.Desensitize(ampSource, ampProtected, new[] { ampName });
+        check("Export protects the ampersand company and preserves the page field",
+            Kit.Read(ampProtected)["xl/worksheets/sheet1.xml"].Contains("&amp;KfF0033[ORGANIZATION_002] | R&amp;&amp;D | page &amp;P"));
+        DocumentProcessor.Rehydrate(ampProtected, ampRestored, new[] { ampName });
+        check("Restore writes the original Excel escaping for the company",
+            Kit.Read(ampRestored)["xl/worksheets/sheet1.xml"].Contains("&amp;KfF0033Vex&amp;&amp;Plume | R&amp;&amp;D | page &amp;P"));
+
+        var styled = Write(dir, "styled.xlsx", Parts().Select(part =>
+            (part.Name, part.Name == "xl/worksheets/sheet1.xml"
+                ? part.Content.Replace("Zorvex Holdings confidential", "Zor&amp;Bvex Holdings&amp;B confidential")
+                : part.Content)));
+        var styledOutput = Path.Combine(dir, "styled-out.xlsx");
+        var styledRestored = Path.Combine(dir, "styled-restored.xlsx");
+        check("Formatting inside a company name adds no space in review",
+            DocumentProcessor.ReadText(styled).Contains("Sales oddHeader: Zorvex Holdings confidential"));
+        DocumentProcessor.Desensitize(styled, styledOutput, Maps);
+        check("Export replaces the whole styled name and retains the surrounding text and controls",
+            Kit.Read(styledOutput)["xl/worksheets/sheet1.xml"].Contains("[ORGANIZATION_001]&amp;B&amp;B confidential"));
+        DocumentProcessor.Rehydrate(styledOutput, styledRestored, Maps);
+        check("Restore returns the complete visible name and surrounding text",
+            DocumentProcessor.ReadText(styledRestored).Contains("Sales oddHeader: Zorvex Holdings confidential"));
+        var styledTampered = Write(dir, "styled-tampered.xlsx", Kit.Read(styledOutput).Select(part =>
+            (part.Key, part.Key == "xl/worksheets/sheet1.xml"
+                ? part.Value.Replace("[ORGANIZATION_001]&amp;B&amp;B confidential", "Zor&amp;Bvex Holdings&amp;B confidential")
+                : part.Value)));
+        check("Independent audit still blocks an exposed name split by formatting",
+            Kit.Message(() => format.Audit(styled, styledTampered, Maps)).StartsWith("Export blocked"));
+
+        var zones = Write(dir, "header-zones.xlsx", Parts().Select(part =>
+            (part.Name, part.Name == "xl/worksheets/sheet1.xml"
+                ? part.Content.Replace("Zorvex Holdings confidential", "Zor&amp;Cvex Holdings")
+                : part.Content)));
+        var zonesOut = Path.Combine(dir, "header-zones-out.xlsx");
+        DocumentProcessor.Desensitize(zones, zonesOut, Maps);
+        check("Separate Excel print sections keep their independent text during export",
+            Kit.Read(zonesOut)["xl/worksheets/sheet1.xml"].Contains("Zor&amp;Cvex Holdings"));
+        var reentered = Write(dir, "header-section-reentered.xlsx", Kit.Read(zonesOut).Select(part =>
+            (part.Key, part.Key == "xl/worksheets/sheet1.xml"
+                ? part.Value.Replace("Zor&amp;Cvex Holdings", "Zor&amp;CReport&amp;Lvex Holdings")
+                : part.Value)));
+        check("Audit blocks a name assembled by returning to the same print section",
+            Kit.Message(() => format.Audit(zones, reentered, Maps)).StartsWith("Export blocked"));
+
+        var resumedMap = new[] { Kit.Map("Zorvex Holdings", "ORGANIZATION", 2) };
+        var resumedOut = Path.Combine(dir, "resumed-protected.xlsx");
+        var resumedRestored = Path.Combine(dir, "resumed-restored.xlsx");
+        check("Review reads the resumed left section independently of the center label",
+            DocumentProcessor.ReadText(reentered).Contains("Sales oddHeader: Zorvex Holdings Report"));
+        DocumentProcessor.Desensitize(reentered, resumedOut, resumedMap);
+        check("Export protects the resumed name and keeps the center label in position",
+            Kit.Read(resumedOut)["xl/worksheets/sheet1.xml"].Contains("[ORGANIZATION_002]&amp;CReport&amp;L"));
+        DocumentProcessor.Rehydrate(resumedOut, resumedRestored, resumedMap);
+        check("Restoration returns the complete name to the left and retains the center label",
+            DocumentProcessor.ReadText(resumedRestored).Contains("Sales oddHeader: Zorvex Holdings Report"));
 
         // ---------------------------------------------------------------- reading
         var text = DocumentProcessor.ReadText(source);
@@ -122,6 +199,7 @@ static class XlsxTests
         check("Read text includes sheet and defined names", lines.Contains("Sheet name: Sales") && lines.Contains("Hidden sheet name: Archive") && lines.Any(l => l.StartsWith("Defined name: Total_Range")));
         check("Read text includes hidden sheet content with a hidden label", lines.Contains("[hidden] Archive!A1: Hidden note for Zorvex Holdings"));
         check("Read text includes comments, headers, validation, table and chart text", lines.Contains("Sales!B2 comment: Check with Mira Quillon") && lines.Contains("Sales oddHeader: Zorvex Holdings confidential") && lines.Any(l => l.Contains("validation message") && l.Contains("Zorvex Holdings entity")) && lines.Contains("Sales table column: Customer") && lines.Contains("Sales chart text: Zorvex Holdings Revenue"));
+        check("Theme colors are excluded from footer review text", lines.Contains("Sales oddFooter: Zorvex Holdings Mira Quillon"));
         check("Read text includes document properties and cell style names", lines.Contains("Document property creator: Mira Quillon") && lines.Contains("Document property Company: Zorvex Holdings") && lines.Contains("Cell style name: Zorvex Holdings Style"));
         check("Read text shows formula string literals", lines.Any(l => l.StartsWith("Sales!C2 formula: ") && l.Contains("\"Zorvex Holdings\"")));
         check("Read text does not include stale unused strings or pivot data", !text.Contains("Stale") && !text.Contains("Secret Pivot"));
@@ -152,7 +230,8 @@ static class XlsxTests
         check("Rich text runs are replaced across the run boundary", parts["xl/sharedStrings.xml"].Contains("[PERSON_001]") && parts["xl/sharedStrings.xml"].Contains("uniqueCount=\"6\""));
         check("Stale shared string is blanked and counts stay", !parts["xl/sharedStrings.xml"].Contains("Stale") && Regex.Matches(parts["xl/sharedStrings.xml"], "<si>").Count == 6);
         check("Comment text is replaced and the author is neutral", parts["xl/comments1.xml"].Contains("Check with [PERSON_001]") && parts["xl/comments1.xml"].Contains("<author>Author 1</author>"));
-        check("Header text and validation messages are replaced", parts["xl/worksheets/sheet1.xml"].Contains("&amp;L[ORGANIZATION_001] confidential") && parts["xl/worksheets/sheet1.xml"].Contains("Choose a [ORGANIZATION_001] entity"), parts["xl/worksheets/sheet1.xml"]);
+        check("Header text and validation messages are replaced", parts["xl/worksheets/sheet1.xml"].Contains("&amp;L&amp;KfF0033[ORGANIZATION_001] confidential") && parts["xl/worksheets/sheet1.xml"].Contains("Choose a [ORGANIZATION_001] entity"), parts["xl/worksheets/sheet1.xml"]);
+        check("Export protects both names and retains footer theme colors", parts["xl/worksheets/sheet1.xml"].Contains("&amp;L&amp;K04+25[ORGANIZATION_001]&amp;R&amp;K05.-025[PERSON_001]"));
         check("Cell style name is replaced", parts["xl/styles.xml"].Contains("[ORGANIZATION_001] Style") && parts["xl/styles.xml"].Contains("name=\"Normal\""));
         check("Document properties are cleared", !parts["docProps/core.xml"].Contains("creator") && !parts["docProps/core.xml"].Contains("title"));
         using (var zip = ZipFile.OpenRead(output))
@@ -169,6 +248,8 @@ static class XlsxTests
         var unknown = DocumentProcessor.Rehydrate(output, restored, Maps);
         var back = DocumentProcessor.ReadText(restored).Split('\n');
         check("Rehydrate restores cell, comment, header and formula text", unknown == 0 && back.Contains("Sales!A2: Zorvex Holdings") && back.Contains("Sales!A3: Mira Quillon") && back.Contains("Sales!B3: 5551234") && back.Contains("Sales!B2 comment: Check with Mira Quillon") && back.Contains("Sales oddHeader: Zorvex Holdings confidential") && back.Any(l => l.StartsWith("Sales!C2 formula: ") && l.Contains("\"Zorvex Holdings\"")));
+        check("Restoring a colored header preserves the original color and company", Kit.Read(restored)["xl/worksheets/sheet1.xml"].Contains("&amp;L&amp;KfF0033Zorvex Holdings confidential"));
+        check("Restore preserves theme codes and both original names", Kit.Read(restored)["xl/worksheets/sheet1.xml"].Contains("&amp;L&amp;K04+25Zorvex Holdings&amp;R&amp;K05.-025Mira Quillon"));
         check("Rehydrated workbook opens with the SDK and adds no validator errors", CanOpen(restored) && NewErrors(source, restored) == 0);
         check("Rehydrate counts unknown tokens", UnknownCount(output, dir) == 2);
 
@@ -217,6 +298,72 @@ static class XlsxTests
         var extraPart = Path.Combine(dir, "tampered3.xlsx");
         AddPart(output, extraPart, "xl/media/image9.png", "x");
         check("Audit rejects a part that is not on the allow list", Kit.Throws(() => format.Audit(source, extraPart, Maps), "allowed list"));
+        const string firstRange = "<mergeCell ref=\"C3:D3\"";
+        const string secondRange = "<mergeCell ref=\"C1:D1\"";
+        var mergeSource = Write(dir, "two-merges.xlsx", Parts().Select(part =>
+            (part.Name, part.Name == "xl/worksheets/sheet1.xml"
+                ? part.Content.Replace("<mergeCells count=\"1\">", "<mergeCells count=\"2\">" + secondRange + "/>")
+                : part.Content)));
+        var mergeOutput = Path.Combine(dir, "two-merges-out.xlsx");
+        var mergeRestored = Path.Combine(dir, "two-merges-restored.xlsx");
+        DocumentProcessor.Desensitize(mergeSource, mergeOutput, Maps);
+        DocumentProcessor.Rehydrate(mergeOutput, mergeRestored, Maps);
+        check("Excel merge locations survive export and restoration", new[] { mergeOutput, mergeRestored }.All(path =>
+        {
+            var xml = Kit.Read(path)["xl/worksheets/sheet1.xml"];
+            return xml.Contains(firstRange) && xml.Contains(secondRange);
+        }));
+        var reordered = Path.Combine(dir, "merges-reordered.xlsx");
+        Tamper(mergeOutput, reordered, "xl/worksheets/sheet1.xml", xml =>
+            xml.Replace(secondRange, "TEMP_RANGE").Replace(firstRange, secondRange).Replace("TEMP_RANGE", firstRange));
+        format.Audit(mergeSource, reordered, Maps);
+        check("Reordering equivalent Excel merge declarations passes the audit", true);
+        foreach (var replacement in new[] { "A1:B1", "C1:C2", "C3:D3" })
+        {
+            var changedMerge = Path.Combine(dir, "changed-merge-" + replacement.Replace(":", "-") + ".xlsx");
+            Tamper(mergeOutput, changedMerge, "xl/worksheets/sheet1.xml", xml =>
+                xml.Replace(secondRange, "<mergeCell ref=\"" + replacement + "\""));
+            check("Audit rejects a changed merge range " + replacement + " with identical cell data",
+                Kit.Throws(() => format.Audit(mergeSource, changedMerge, Maps), "merged cells changed in sheet 1"));
+        }
+
+        const string boundRule = "<dataValidation type=\"whole\" operator=\"between\" sqref=\"B2 B3\" errorTitle=\"Invalid quantity\" error=\"Enter 1 to 500\"><formula1>1</formula1><formula2>500</formula2></dataValidation>";
+        var ruleSource = Write(dir, "validation-rules.xlsx", Parts().Select(part =>
+            (part.Name, part.Name == "xl/worksheets/sheet1.xml"
+                ? part.Content.Replace("<dataValidations count=\"1\">", "<dataValidations count=\"2\">" + boundRule)
+                : part.Content)));
+        var ruleOutput = Path.Combine(dir, "validation-out.xlsx");
+        var ruleRestored = Path.Combine(dir, "validation-restored.xlsx");
+        DocumentProcessor.Desensitize(ruleSource, ruleOutput, Maps);
+        DocumentProcessor.Rehydrate(ruleOutput, ruleRestored, Maps);
+        var protectedRules = Kit.Read(ruleOutput)["xl/worksheets/sheet1.xml"];
+        var restoredRules = Kit.Read(ruleRestored)["xl/worksheets/sheet1.xml"];
+        check("Dropdown choices protect and restore the company while retaining the numeric rule",
+            protectedRules.Contains("[ORGANIZATION_001],Other") && restoredRules.Contains("Zorvex Holdings,Other")
+            && protectedRules.Contains(boundRule) && restoredRules.Contains(boundRule));
+        foreach (var (label, original, changed) in new[] {
+            ("target", "sqref=\"B2 B3\"", "sqref=\"A2 A3\""),
+            ("type", "type=\"whole\"", "type=\"decimal\""),
+            ("operator", "operator=\"between\"", "operator=\"notBetween\""),
+            ("blank", "type=\"whole\"", "type=\"whole\" allowBlank=\"1\""),
+            ("alert", "type=\"whole\"", "type=\"whole\" showErrorMessage=\"1\""),
+            ("severity", "type=\"whole\"", "type=\"whole\" errorStyle=\"warning\""),
+            ("input visibility", "showInputMessage=\"1\"", "showInputMessage=\"0\""),
+            ("dropdown visibility", "type=\"list\"", "type=\"list\" showDropDown=\"1\""),
+            ("prompt title", "promptTitle=\"Pick\"", "promptTitle=\"Skip\""),
+            ("prompt text", "Choose a [ORGANIZATION_001] entity", "Choose any entity"),
+            ("error title", "Invalid quantity", "Invalid date"),
+            ("error text", "Enter 1 to 500", "Enter 1 to 900"),
+            ("minimum", "<formula1>1</formula1>", "<formula1>0</formula1>"),
+            ("maximum", "<formula2>500</formula2>", "<formula2>501</formula2>"),
+            ("choice", "[ORGANIZATION_001],Other", "[ORGANIZATION_001],Different") })
+        {
+            var changedPath = Path.Combine(dir, "validation-" + label + ".xlsx");
+            Tamper(ruleOutput, changedPath, "xl/worksheets/sheet1.xml", xml => xml.Replace(original, changed));
+            check("Audit rejects a changed Excel validation " + label,
+                Kit.Throws(() => format.Audit(ruleSource, changedPath, Maps), "data validation changed in sheet 1"));
+        }
+
         var changedFormula = Path.Combine(dir, "tampered4.xlsx");
         Tamper(output, changedFormula, "xl/worksheets/sheet1.xml", s => s.Replace("SUM(B2:B3)", "SUM(B2:B2)"));
         check("Preservation audit rejects a changed formula", Kit.Throws(() => format.Audit(source, changedFormula, Maps), "formula"));

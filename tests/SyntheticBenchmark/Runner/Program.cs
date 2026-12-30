@@ -80,7 +80,9 @@ static List<Candidate> Detect(string mode, string text, DocTruth truth)
     Stage.Last = new FullStage
     {
         Doc = truth.Id, Chars = text.Length, DetectorSeconds = detSec, ReviewSeconds = aiSec, PostSeconds = postSec,
+        DetectorComplete = detectors.Complete, ReviewComplete = ai.Complete,
         Engines = detectors.Engines, DetectorWarning = detectors.Warning, ReviewWarning = ai.Warning,
+        SectionFailures = ai.FailedSections.ToList(),
         SectionsSkippedByTriage = ai.SectionsSkippedByTriage, FailedSections = ai.FailedSections.Count,
         DetectorStage = detectors.Candidates.Select(Slim).ToList(), ReviewStage = ai.Candidates.Select(Slim).ToList(), Final = final.Select(Slim).ToList(),
     };
@@ -98,6 +100,9 @@ static int Run(string[] args)
     var repo = FindRepoRoot();
     var root = Cli.Opt(args, "results") ?? Path.Combine(repo ?? Directory.GetCurrentDirectory(), "tests", "SyntheticBenchmark", "results");
     var outDir = Cli.NewResultsFolder(Path.GetFullPath(root), $"{mode}-{AppName}");
+    // Record the loaded assemblies, even when HEAD moves during a long run.
+    var appAssembly = typeof(LocalAiReview).Assembly;
+    var runnerAssembly = typeof(FullStage).Assembly;
     var timer = Stopwatch.StartNew();
     var docsDir = Path.Combine(outDir, "docs"); var protDir = Path.Combine(outDir, "protected");
     Directory.CreateDirectory(protDir);
@@ -116,11 +121,23 @@ static int Run(string[] args)
         try { cands = Detect(mode, text, doc); }
         catch (Exception ex) { failures.Add($"{doc.Id}: detection failed: {ex.GetType().Name}: {ex.Message}"); cands = new List<Candidate>(); }
         var detectSeconds = docTimer.Elapsed.TotalSeconds;
-        if (Stage.Last != null) { fullStages.Add(Stage.Last); Stage.Last = null; }
+        if (Stage.Last is { } stage)
+        {
+            fullStages.Add(stage);
+            Stage.Last = null;
+            if (!stage.DetectorComplete || !stage.ReviewComplete)
+                failures.Add($"{doc.Id}: incomplete scan (detectors complete={stage.DetectorComplete}, review complete={stage.ReviewComplete}, failed sections={stage.FailedSections}). Scores are diagnostic only.");
+        }
         if (mode == "full") Console.WriteLine($"{doc.Id}: {text.Length} chars, detect+review {detectSeconds:F1}s, {cands.Count} findings");
         var project = Project.New("Synthetic benchmark", "test only");
         var pairs = cands.Select(c => (c, m: project.EnsureMapping(c, "doc", approved: true))).ToList();
-        foreach (var m in project.Mappings) m.Approved = true; // simulate the analyst choosing Replace for every finding
+        // Match the UI's explicit Replace-all decision and export-time evidence refresh.
+        foreach (var m in project.Mappings)
+        {
+            if (m.RequiresContextReview) m.AcknowledgeContextReview();
+            m.Decision = "Replace";
+        }
+        project.RefreshOccurrenceEvidence("doc", text);
         project.ConsolidatePersonAliases();
         var protectedPath = Path.Combine(protDir, doc.Id + ".docx");
         try
@@ -167,14 +184,20 @@ static int Run(string[] args)
     var meta = new
     {
         scope = "Synthetic benchmark with fictional ground truth, not real-world accuracy",
+        completed = failures.Count == 0, failures, notes,
         mode, app = AppName, seeds, entitiesPerSeed = entities, documents = truth.Documents.Count,
         generatorVersion = Generator.Version, date = DateTime.Now.ToString("o"),
-        gitCommit = repo == null ? "unknown" : Git(repo, "rev-parse HEAD"),
+        gitCommit = appAssembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+            .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion.Split('+').ElementAtOrDefault(1) ?? "unknown",
+        appModuleId = appAssembly.ManifestModule.ModuleVersionId,
+        runnerModuleId = runnerAssembly.ManifestModule.ModuleVersionId,
+        checkoutAtFinish = repo == null ? "unknown" : Git(repo, "rev-parse HEAD"),
         gitDirty = repo == null ? "unknown" : (Git(repo, "status --porcelain -- . :!tests/SyntheticBenchmark/results").Length > 0).ToString(),
         elapsedSeconds = timer.Elapsed.TotalSeconds,
         command = Environment.CommandLine,
     };
     File.WriteAllText(Path.Combine(outDir, "run.json"), Json.Write(meta));
+    if (failures.Count != 0) Console.Error.WriteLine("Incomplete benchmark. Scores are diagnostic only. See run.json for failures.");
     Console.WriteLine("Results: " + outDir);
     return failures.Count == 0 ? 0 : 1;
 }
@@ -240,6 +263,8 @@ sealed class FullStage
     public string Doc { get; set; } = ""; public int Chars { get; set; }
     public double DetectorSeconds { get; set; } public double ReviewSeconds { get; set; } public double PostSeconds { get; set; }
     public List<string> Engines { get; set; } = new(); public string DetectorWarning { get; set; } = ""; public string ReviewWarning { get; set; } = "";
+    public bool DetectorComplete { get; set; } public bool ReviewComplete { get; set; }
+    public List<SectionFailure> SectionFailures { get; set; } = new();
     public int SectionsSkippedByTriage { get; set; } public int FailedSections { get; set; }
     public List<StageCandidate> DetectorStage { get; set; } = new(); public List<StageCandidate> ReviewStage { get; set; } = new(); public List<StageCandidate> Final { get; set; } = new();
 }

@@ -11,9 +11,39 @@ public static class ModelNeededTests
 
     public static void Run(Chk check)
     {
+        foreach (var category in new[] { "PROJECT", "SYSTEM" })
+        {
+            var aliases = new Doc();
+            var full = aliases.Add("Project Windfern", category);
+            var code = aliases.Add("Windfern", category);
+            const string declaration = "Project Windfern (also called Windfern) ships within 30 days.";
+            aliases.P.RefreshOccurrenceEvidence("d1", declaration);
+            aliases.Run();
+            check(category + " explicit alias shares one restorable token", full.Token == code.Token
+                && UiRehydratePreview.Analyze(full.Token, aliases.P.Mappings).CanRestore);
+            var token = full.Token;
+            aliases.Run();
+            check(category + " repeat consolidation is stable", full.Token == token && code.Token == token);
+            aliases.P.RefreshOccurrenceEvidence("d1", "Project Windfern ships. Windfern was mentioned.");
+            aliases.Run();
+            check(category + " removed declaration splits tokens", full.Token != code.Token);
+            code.Token = full.Token;
+            check(category + " unrelated collision blocks restoration",
+                !UiRehydratePreview.Analyze(full.Token, aliases.P.Mappings).CanRestore);
+            aliases.Run();
+            aliases.P.RefreshOccurrenceEvidence("d1", declaration);
+            code.RequiresContextReview = true;
+            aliases.Run();
+            check(category + " pending review stays separate", full.Token != code.Token);
+            code.AcknowledgeContextReview();
+            aliases.Add("Windfern Gateway", category);
+            aliases.Run();
+            check(category + " competing name prevents linkage", full.Token != code.Token);
+        }
+
         // Detection: names that appear only inside a sentence have no label to anchor a rule.
-        check("D10 needs model: a legal company name inside a sentence is not found by the deterministic layer",
-            !Finds("Prepared for Brightmoor Logistics Inc. for the Q3 refund review.", "ORGANIZATION", "Brightmoor"));
+        check("D10: prepared-for label and legal suffix identify the company without the trailing rule",
+            Detector.Find("Prepared for Brightmoor Logistics Inc. for the Q3 refund review.").Any(c => c.Category == "ORGANIZATION" && c.Value == "Brightmoor Logistics Inc."));
         check("D10 needs model: a person named inside a sentence is not found by the deterministic layer",
             !Finds("The request is reviewed by Maria Santos before release.", "PERSON", "Maria Santos"));
         check("D10 needs model: a company without a suffix in a sentence is not found by the deterministic layer",

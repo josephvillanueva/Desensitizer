@@ -284,7 +284,7 @@ internal sealed class XlsxBuilder
         }
         foreach (var filter in root.Descendants().Where(e => e.Name.LocalName is "filter" or "customFilter").ToList())
             if (filter.Attribute("val") is { } val) val.Value = P(val.Value);
-        foreach (var hf in root.Elements(S + "headerFooter").Elements().Where(e => e.Name.LocalName.EndsWith("Header") || e.Name.LocalName.EndsWith("Footer"))) hf.Value = OoxmlText.MapHeader(hf.Value, P);
+        foreach (var hf in root.Elements(S + "headerFooter").Elements().Where(e => e.Name.LocalName.EndsWith("Header") || e.Name.LocalName.EndsWith("Footer"))) hf.Value = OoxmlText.MapHeader(hf.Value, list, forward);
         foreach (var page in root.Elements(S + "pageSetup")) { page.Attribute(R + "id")?.Remove(); }
 
         var rels = new List<(string Id, string Type, string Target)>();
@@ -482,7 +482,7 @@ internal static class XlsxAudit
         var auditScanner = FormatSupport.Scanner(auditMappings ?? list);
         foreach (var name in package.Names.Where(n => n.StartsWith("xl/worksheets/") && n.EndsWith(".xml")))
             foreach (var hf in package.Xml(name).Descendants(S + "headerFooter").Elements())
-                if (auditScanner.FindHiddenVariant(string.Concat(OoxmlText.HeaderPieces(hf.Value))) != null)
+                if (OoxmlText.HeaderSections(hf.Value).Any(section => auditScanner.FindHiddenVariant(section) != null))
                     throw new InvalidDataException("Export blocked: an identifying value remains across header or footer formatting. No file was released.");
         // Decode only literal CHAR/UNICHAR calls for the audit. Do not evaluate
         // formulas, follow references, or rewrite business calculations.
@@ -502,6 +502,37 @@ internal static class XlsxAudit
         Validate(source, built);
     }
 
+    // Declaration order has no effect on the grid. Keep duplicates in the comparison.
+    private static IEnumerable<string?> MergedRanges(XDocument sheet) =>
+        sheet.Descendants(S + "mergeCell").Select(cell => (string?)cell.Attribute("ref"))
+            .OrderBy(reference => reference, StringComparer.OrdinalIgnoreCase);
+
+    // Keep each formula attached to its target ranges. The first range can anchor
+    // relative references, so preserve range order while ignoring separator whitespace.
+    private static IEnumerable<(string Targets, string Type, string Operator, string? First, string? Second,
+        string Blank, string Error, string Severity, string Input, string DropDown,
+        string? PromptTitle, string? Prompt, string? ErrorTitle, string? ErrorText)> ValidationRules(
+        XDocument sheet, Func<string, string> formula, Func<string, string> message)
+    {
+        foreach (var rule in sheet.Descendants(S + "dataValidation"))
+        {
+            string? Message(string name) => rule.Attribute(name) is { } value ? message(value.Value) : null;
+            string? Bound(string name) => rule.Element(S + name) is { } element ? formula(element.Value) : null;
+            string Flag(string name) => ((string?)rule.Attribute(name)) switch
+            {
+                null or "0" or "false" => "false",
+                "1" or "true" => "true",
+                var other => other
+            };
+            var ranges = ((string?)rule.Attribute("sqref") ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            yield return (string.Join(" ", ranges).ToUpperInvariant(), (string?)rule.Attribute("type") ?? "none",
+                (string?)rule.Attribute("operator") ?? "between", Bound("formula1"), Bound("formula2"),
+                Flag("allowBlank"), Flag("showErrorMessage"), (string?)rule.Attribute("errorStyle") ?? "stop",
+                Flag("showInputMessage"), Flag("showDropDown"), Message("promptTitle"), Message("prompt"),
+                Message("errorTitle"), Message("error"));
+        }
+    }
+
     private static void Structure(XlsxModel source, OoxmlPackage outPackage, List<Mapping> list)
     {
         using var output = XlsxModel.FromPackage(outPackage);
@@ -519,7 +550,7 @@ internal static class XlsxAudit
             var sourceDoc = source.Sheet(a);
             var outDoc = output.Sheet(b);
             if (sourceDoc.Descendants(S + "row").Count() != outDoc.Descendants(S + "row").Count()) throw new InvalidDataException("Export blocked: the number of rows changed in sheet " + (i + 1) + ".");
-            if (sourceDoc.Descendants(S + "mergeCell").Count() != outDoc.Descendants(S + "mergeCell").Count()) throw new InvalidDataException("Export blocked: merged cells changed in sheet " + (i + 1) + ".");
+            if (!MergedRanges(sourceDoc).SequenceEqual(MergedRanges(outDoc), StringComparer.OrdinalIgnoreCase)) throw new InvalidDataException("Export blocked: merged cells changed in sheet " + (i + 1) + ".");
             for (var k = 0; k < before.Count; k++)
             {
                 var x = before[k];
@@ -537,7 +568,11 @@ internal static class XlsxAudit
                 if (FormatSupport.CanonicalSpace(FormatSupport.Protect(x.Text, list)) != FormatSupport.CanonicalSpace(y.Text))
                     throw new InvalidDataException("Export blocked: text outside the selected replacements changed (" + where + ").");
             }
-            if (sourceDoc.Descendants(S + "dataValidation").Count() != outDoc.Descendants(S + "dataValidation").Count()) throw new InvalidDataException("Export blocked: data validation changed in sheet " + (i + 1) + ".");
+            var expectedRules = ValidationRules(sourceDoc,
+                f => OoxmlText.RewriteFormula(f, literal => FormatSupport.Protect(literal, list)),
+                text => FormatSupport.Protect(text, list));
+            if (!expectedRules.SequenceEqual(ValidationRules(outDoc, f => f, text => text)))
+                throw new InvalidDataException("Export blocked: data validation changed in sheet " + (i + 1) + ". No file was released.");
             if (source.SheetRels(a, "table").Count() != output.SheetRels(b, "table").Count()) throw new InvalidDataException("Export blocked: tables changed in sheet " + (i + 1) + ".");
             var commentsBefore = source.SheetRels(a, "comments").Sum(r => source.Pkg.Xml(r.Resolved).Descendants(S + "comment").Count());
             var commentsAfter = output.SheetRels(b, "comments").Sum(r => output.Pkg.Xml(r.Resolved).Descendants(S + "comment").Count());

@@ -25,6 +25,12 @@ public sealed class ResidueScanner
     private readonly Regex? combined;
     private readonly Regex?[] individual;
     private readonly int minimumLength;
+    // Folded forms used by the hidden-variant check, computed once per scanner.
+    private readonly HiddenNeedle[] hiddenNeedles;
+    // Characters that can begin a replacement token (any case), or null when this cannot be decided.
+    private readonly System.Buffers.SearchValues<char>? tokenStarts;
+
+    private sealed record HiddenNeedle(Mapping Mapping, string Needle, string Reversed, string? Swapped);
 
     public ResidueScanner(IEnumerable<Mapping> mappings, IEnumerable<string> replacementTokens, Func<string, string>? extraMask = null)
     {
@@ -33,6 +39,8 @@ public sealed class ResidueScanner
         tokens = replacementTokens.Where(t => !string.IsNullOrEmpty(t)).ToArray();
         this.extraMask = extraMask;
         individual = new Regex?[this.mappings.Length];
+        hiddenNeedles = this.mappings.Select(BuildNeedle).ToArray();
+        tokenStarts = BuildTokenStarts(tokens);
         if (this.mappings.Length == 0) { minimumLength = int.MaxValue; return; }
         var ordered = this.mappings.Select(m => m.OriginalValue).OrderByDescending(v => v.Length).ToArray();
         combined = new Regex(string.Join("|", ordered.Select(v => "(?:" + DocumentPrivacyPolicy.Pattern(v, true) + ")")), RegexOptions.IgnoreCase);
@@ -40,10 +48,54 @@ public sealed class ResidueScanner
         minimumLength = this.mappings.Min(m => m.OriginalValue.Count(c => !char.IsWhiteSpace(c)));
     }
 
+    private static HiddenNeedle BuildNeedle(Mapping mapping)
+    {
+        var needle=Fold(mapping.OriginalValue);
+        if(needle.Length<8)return new HiddenNeedle(mapping,needle,"",null);
+        string? swapped=null;
+        if(mapping.Category=="PERSON")
+        {
+            var words=mapping.OriginalValue.Split(' ',StringSplitOptions.RemoveEmptyEntries);
+            if(words.Length>1)swapped=Fold(string.Join(" ",words.Skip(1))+" "+words[0]);
+        }
+        return new HiddenNeedle(mapping,needle,new string(needle.Reverse().ToArray()),swapped);
+    }
+
+    // Every single character that OrdinalIgnoreCase treats as equal to the given one (computed once per character).
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<char,char[]> EquivalentChars=new();
+
+    private static char[] CaseEquivalents(char first)
+    {
+        var text=first.ToString();
+        var result=new List<char>();
+        for(var code=0;code<=char.MaxValue;code++)
+        {
+            var candidate=(char)code;
+            if(char.IsSurrogate(candidate))continue;
+            if(candidate==first||string.Equals(candidate.ToString(),text,StringComparison.OrdinalIgnoreCase))result.Add(candidate);
+        }
+        return result.ToArray();
+    }
+
+    private static System.Buffers.SearchValues<char>? BuildTokenStarts(string[] tokens)
+    {
+        if(tokens.Length==0)return null;
+        var starts=new HashSet<char>();
+        foreach(var first in tokens.Select(t=>t[0]).Distinct())
+        {
+            // Surrogates pair with a neighbour, so those tokens keep the plain path.
+            if(char.IsSurrogate(first))return null;
+            foreach(var candidate in EquivalentChars.GetOrAdd(first,CaseEquivalents))starts.Add(candidate);
+        }
+        return System.Buffers.SearchValues.Create(starts.ToArray());
+    }
+
     // Text with the fixed placeholder wording and every replacement token blanked.
     public string Mask(string value)
     {
         if (extraMask != null) value = extraMask(value);
+        // No character that can start a token: nothing below could match.
+        if (tokenStarts != null && value.AsSpan().IndexOfAny(tokenStarts) < 0) return value;
         foreach (var token in tokens) value = value.Replace(token, " ", StringComparison.OrdinalIgnoreCase);
         return value;
     }
@@ -60,18 +112,17 @@ public sealed class ResidueScanner
     public Mapping? FindHiddenVariant(string value)
     {
         var masked=Mask(value);
+        // A decoded form identical to one already tried cannot give a different answer.
+        var tried=new HashSet<string>(StringComparer.Ordinal);
         foreach(var variant in Variants(masked))
         {
+            if(!tried.Add(variant))continue;
             var folded=Fold(variant);
-            foreach(var mapping in mappings)
+            foreach(var entry in hiddenNeedles)
             {
-                var needle=Fold(mapping.OriginalValue);
-                if(needle.Length>=8&&(folded.Contains(needle,StringComparison.Ordinal)||folded.Contains(new string(needle.Reverse().ToArray()),StringComparison.Ordinal)))return mapping;
-                if(mapping.Category=="PERSON")
-                {
-                    var words=mapping.OriginalValue.Split(' ',StringSplitOptions.RemoveEmptyEntries);
-                    if(words.Length>1&&needle.Length>=8&&folded.Contains(Fold(string.Join(" ",words.Skip(1))+" "+words[0]),StringComparison.Ordinal))return mapping;
-                }
+                if(entry.Needle.Length<8)continue;
+                if(folded.Contains(entry.Needle,StringComparison.Ordinal)||folded.Contains(entry.Reversed,StringComparison.Ordinal))return entry.Mapping;
+                if(entry.Swapped!=null&&folded.Contains(entry.Swapped,StringComparison.Ordinal))return entry.Mapping;
             }
         }
         return null;

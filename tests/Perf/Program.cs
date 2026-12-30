@@ -203,6 +203,17 @@ internal static class Program
         Check("Longer sections cost more in the default estimate", PerfEstimate.FromSections(new[] { 6000 }, 1).Seconds > PerfEstimate.FromSections(new[] { 600 }, 1).Seconds);
         Check("Durations round sensibly", PerfEstimate.FormatDuration(20) == "under 1 min" && PerfEstimate.FormatDuration(150) == "3 min" && PerfEstimate.FormatDuration(25 * 60) == "25 min" && PerfEstimate.FormatDuration(60 * 60) == "1 h" && PerfEstimate.FormatDuration(80 * 60) == "1 h 20 min");
         Check("The text length form derives a section count", PerfEstimate.FromTextLength(150000, 3).Sections == 100 && PerfEstimate.FromTextLength(0, 3).Sections == 0);
+        // Measured defaults (2026-12-29): CPU about 50 s and GPU about 8 s per section pass, a detector time, a final-check factor and a range.
+        Check("The CPU default is about 50 s per 1000 character section pass", Math.Abs(PerfEstimate.DefaultFixedSecondsPerPass + PerfEstimate.DefaultSecondsPer1000Chars - 50) < 1);
+        Check("The GPU default is about 8 s per 1000 character section pass", Math.Abs(PerfEstimate.GpuFixedSecondsPerPass + PerfEstimate.GpuSecondsPer1000Chars - 8) < 1);
+        var oneDoc = PerfEstimate.FromSections(Enumerable.Repeat(1000, 7).ToList(), 1);
+        Check("A 7 section document with one reviewer is a range from GPU to CPU speed", !oneDoc.Measured && oneDoc.LowSeconds < oneDoc.HighSeconds && Math.Abs(oneDoc.LowSeconds - (7 * 8 + PerfEstimate.DetectorSecondsLow)) < 0.01 && Math.Abs(oneDoc.HighSeconds - (7 * 50 + PerfEstimate.DetectorSecondsHigh)) < 0.01 && oneDoc.Seconds == oneDoc.HighSeconds);
+        Check("The range text names both ends and keeps the first-estimate wording", oneDoc.Text == "about 7 sections x 1 reviewer, roughly 1 to 6 min (first estimate, may differ)");
+        var withFinal = PerfEstimate.FromSections(Enumerable.Repeat(1000, 7).ToList(), 1, null, true);
+        Check("The final check adds one more reviewer pass and says so", withFinal.HighSeconds > oneDoc.HighSeconds + 7 * 50 - 1 && withFinal.Text.Contains("including the final check"));
+        Check("A measured estimate is a single value and adds only the detector time", PerfEstimate.FromSections(Enumerable.Repeat(1500, 100).ToList(), 3, tracker).LowSeconds == PerfEstimate.FromSections(Enumerable.Repeat(1500, 100).ToList(), 3, tracker).HighSeconds);
+        Check("Range text collapses to one value when both ends match", PerfEstimate.FormatRange(3000, 3050) == PerfEstimate.FormatDuration(3050) && PerfEstimate.FormatRange(600, 5400) == "10 min to 1 h 30 min");
+        Check("Range text has no em dash", !oneDoc.Text.Contains('\u2014') && !withFinal.Text.Contains('\u2014'));
         var rolling = new PerfTimingTracker(2);
         rolling.Add(10); rolling.Add(20); rolling.Add(30);
         Check("The rolling average keeps only the last window", rolling.Count == 2 && rolling.AverageSecondsPerPass == 25);

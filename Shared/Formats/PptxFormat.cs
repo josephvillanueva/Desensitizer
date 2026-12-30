@@ -386,8 +386,60 @@ internal static class PptxAudit
         var shapeNames = new[] { "sp", "cxnSp", "grpSp" };
         int Shapes(XContainer c) => c.Descendants().Count(e => e.Name.Namespace == P && (shapeNames.Contains(e.Name.LocalName) || e.Name.LocalName is "graphicFrame" or "pic"));
         if (placeholders && Shapes(before) != Shapes(after)) throw new InvalidDataException("Export blocked: the number of shapes changed in " + what + ".");
-        if (before.Descendants(A + "tr").Count() != after.Descendants(A + "tr").Count() || before.Descendants(A + "tc").Count() != after.Descendants(A + "tc").Count())
-            throw new InvalidDataException("Export blocked: table rows or cells changed in " + what + ".");
+        CompareTables(what, before, after, list);
+    }
+
+    private static (int Rows, int Columns, bool Horizontal, bool Vertical) CellMerge(XElement cell)
+    {
+        try
+        {
+            var rows = (int?)cell.Attribute("rowSpan") ?? 1;
+            var columns = (int?)cell.Attribute("gridSpan") ?? 1;
+            if (rows < 1 || columns < 1) throw new FormatException();
+            return (rows, columns, (bool?)cell.Attribute("hMerge") ?? false, (bool?)cell.Attribute("vMerge") ?? false);
+        }
+        catch (Exception e) when (e is FormatException or OverflowException)
+        {
+            throw new InvalidDataException("Export blocked: a PowerPoint table contains an invalid merge setting. Check the merged cells in PowerPoint before exporting again.");
+        }
+    }
+
+    private static void CompareTables(string what, XContainer before, XContainer after, List<Mapping> mappings)
+    {
+        var sourceTables = before.Descendants(A + "tbl").ToList();
+        var outputTables = after.Descendants(A + "tbl").ToList();
+        if (sourceTables.Count != outputTables.Count)
+            throw new InvalidDataException("Export blocked: the number of tables changed in " + what + ".");
+
+        for (var t = 0; t < sourceTables.Count; t++)
+        {
+            var table = $"{what}, table {t + 1}";
+            var sourceRows = sourceTables[t].Elements(A + "tr").ToList();
+            var outputRows = outputTables[t].Elements(A + "tr").ToList();
+            if (sourceRows.Count != outputRows.Count)
+                throw new InvalidDataException("Export blocked: the row count changed in " + table + ".");
+
+            for (var r = 0; r < sourceRows.Count; r++)
+            {
+                var row = $"{table}, row {r + 1}";
+                var sourceCells = sourceRows[r].Elements(A + "tc").ToList();
+                var outputCells = outputRows[r].Elements(A + "tc").ToList();
+                if (sourceCells.Count != outputCells.Count)
+                    throw new InvalidDataException("Export blocked: the column count changed in " + row + ".");
+
+                for (var c = 0; c < sourceCells.Count; c++)
+                {
+                    if (CellMerge(sourceCells[c]) != CellMerge(outputCells[c]))
+                        throw new InvalidDataException($"Export blocked: table merge changed in {row}, column {c + 1}. No file was released.");
+                    var expected = PptxModel.Paragraphs(sourceCells[c])
+                        .Select(p => FormatSupport.CanonicalSpace(FormatSupport.Protect(p.Text, mappings)));
+                    var actual = PptxModel.Paragraphs(outputCells[c])
+                        .Select(p => FormatSupport.CanonicalSpace(p.Text));
+                    if (!expected.SequenceEqual(actual))
+                        throw new InvalidDataException($"Export blocked: table text changed in {row}, column {c + 1}. No file was released.");
+                }
+            }
+        }
     }
 
     private static void Structure(PptxModel source, OoxmlPackage outPackage, List<Mapping> list, DocumentProcessingOptions options)
